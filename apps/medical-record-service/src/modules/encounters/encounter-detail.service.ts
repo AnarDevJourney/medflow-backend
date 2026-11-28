@@ -1,17 +1,24 @@
 import { Injectable } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, In } from 'typeorm';
+import { Medication } from '../medications/entities/medication.entity';
 import {
   EncounterDetailResponse,
   Icd10Titles,
+  MedicationNames,
+  PrescriptionResponse,
   toDiagnosisResponse,
   toEncounterResponse,
+  toPrescriptionResponse,
   toVitalsResponse,
 } from './encounter.mapper';
 import { Diagnosis } from './entities/diagnosis.entity';
 import { Encounter } from './entities/encounter.entity';
+import { PrescriptionItem } from './entities/prescription-item.entity';
+import { Prescription } from './entities/prescription.entity';
 import { VitalSigns } from './entities/vital-signs.entity';
 
-// Builds the full visit the API returns: notes + vitals + diagnoses. Every
+// Builds the full visit the API returns: notes + vitals + diagnoses +
+// prescriptions. Every
 // write in a visit answers with it, so the page simply replaces its copy.
 @Injectable()
 export class EncounterDetailService {
@@ -61,6 +68,42 @@ export class EncounterDetailService {
           d.icd10Code ? titles.get(d.icd10Code) : undefined,
         ),
       ),
+      prescriptions: await this.prescriptions(row.id, em),
     };
+  }
+
+  private async prescriptions(
+    encounterId: string,
+    em: EntityManager,
+  ): Promise<PrescriptionResponse[]> {
+    const rows = await em.find(Prescription, {
+      where: { encounterId },
+      order: { createdAt: 'DESC', id: 'DESC' },
+    });
+    if (rows.length === 0) return [];
+    const items = await em.find(PrescriptionItem, {
+      where: { prescriptionId: In(rows.map((r) => r.id)) },
+      order: { position: 'ASC' },
+    });
+    const ids = [
+      ...new Set(
+        items.flatMap((i) => (i.medicationId ? [i.medicationId] : [])),
+      ),
+    ];
+    const names = new Map<string, MedicationNames>();
+    if (ids.length > 0) {
+      const drugs = await em.find(Medication, {
+        select: ['id', 'nameAz', 'nameRu', 'drugClass'],
+        where: { id: In(ids) },
+      });
+      for (const d of drugs) names.set(d.id, d);
+    }
+    return rows.map((r) =>
+      toPrescriptionResponse(
+        r,
+        items.filter((i) => i.prescriptionId === r.id),
+        names,
+      ),
+    );
   }
 }

@@ -12,4 +12,6 @@ export const envValidationSchema = Joi.object({
   KAFKA_BROKERS: kafkaBrokers(),
   // Starting a visit: the appointment (status, doctor, snapshots)
   APPOINTMENT_SERVICE_URL: Joi.string().uri().required(),
+  // Prescriptions: the patient's allergies (allergy check)
+  PATIENT_SERVICE_URL: Joi.string().uri().required(),
 });

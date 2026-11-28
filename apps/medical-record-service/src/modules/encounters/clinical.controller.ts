@@ -11,11 +11,13 @@ import { ApiTags } from '@nestjs/swagger';
 import { CurrentUser, RequirePermission } from '@medflow/common';
 import type { CurrentUserData } from '@medflow/common';
 import { AddDiagnosisDto, UpdateDiagnosisDto } from './dto/diagnosis.dto';
+import { CreatePrescriptionDto } from './dto/prescription.dto';
 import { RecordVitalsDto } from './dto/vitals.dto';
 import { DiagnosesService } from './diagnoses.service';
+import { PrescriptionsService } from './prescriptions.service';
 import { VitalsService } from './vitals.service';
 
-// DOC 8.6 — vitals and diagnoses of a visit. Every write answers with the
+// DOC 8.6 — vitals, diagnoses and prescriptions of a visit. Every write answers with the
 // whole visit (GET /encounters/:id shape).
 @ApiTags('encounters')
 @Controller('encounters/:id')
@@ -23,6 +25,7 @@ export class ClinicalController {
   constructor(
     private readonly vitals: VitalsService,
     private readonly diagnoses: DiagnosesService,
+    private readonly prescriptions: PrescriptionsService,
   ) {}
 
   // The visit's doctor or a nurse
@@ -65,5 +68,26 @@ export class ClinicalController {
     @CurrentUser() actor: CurrentUserData,
   ) {
     return this.diagnoses.remove(id, dxId, actor);
+  }
+
+  // 422 ALLERGY_WARNING {matches} until resent with acknowledgeAllergyWarning
+  @Post('prescriptions')
+  @RequirePermission('prescriptions.manage')
+  createPrescription(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreatePrescriptionDto,
+    @CurrentUser() actor: CurrentUserData,
+  ) {
+    return this.prescriptions.create(id, dto, actor);
+  }
+
+  @Patch('prescriptions/:rxId/cancel')
+  @RequirePermission('prescriptions.manage')
+  cancelPrescription(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('rxId', ParseUUIDPipe) rxId: string,
+    @CurrentUser() actor: CurrentUserData,
+  ) {
+    return this.prescriptions.cancel(id, rxId, actor);
   }
 }

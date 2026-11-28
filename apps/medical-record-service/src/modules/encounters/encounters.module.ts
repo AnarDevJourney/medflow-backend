@@ -1,6 +1,8 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppointmentClient } from '../../clients/appointment.client';
+import { PatientClient } from '../../clients/patient.client';
+import { MedicationsModule } from '../medications/medications.module';
 import { ClinicalController } from './clinical.controller';
 import { DiagnosesService } from './diagnoses.service';
 import { EncounterDetailService } from './encounter-detail.service';
@@ -8,18 +10,32 @@ import { EncountersController } from './encounters.controller';
 import { EncountersService } from './encounters.service';
 import { Diagnosis } from './entities/diagnosis.entity';
 import { Encounter } from './entities/encounter.entity';
+import { PrescriptionItem } from './entities/prescription-item.entity';
+import { Prescription } from './entities/prescription.entity';
 import { VitalSigns } from './entities/vital-signs.entity';
+import { PrescriptionsService } from './prescriptions.service';
 import { VitalsService } from './vitals.service';
 
 @Module({
-  imports: [TypeOrmModule.forFeature([Encounter, VitalSigns, Diagnosis])],
+  imports: [
+    TypeOrmModule.forFeature([
+      Encounter,
+      VitalSigns,
+      Diagnosis,
+      Prescription,
+      PrescriptionItem,
+    ]),
+    MedicationsModule,
+  ],
   controllers: [EncountersController, ClinicalController],
   providers: [
     EncountersService,
     EncounterDetailService,
     VitalsService,
     DiagnosesService,
+    PrescriptionsService,
     AppointmentClient,
+    PatientClient,
   ],
 })
 export class EncountersModule {}

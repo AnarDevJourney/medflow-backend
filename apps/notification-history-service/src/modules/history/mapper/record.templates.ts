@@ -84,6 +84,41 @@ export const recordTemplates: HistoryTemplates<RecordEventType> = {
     };
   },
 
+  // How many lines and whether an allergy warning was overridden (audit)
+  // — never the drugs
+  'prescription.created': (event) => {
+    const p = event.payload;
+    const override = p.allergyWarningAcknowledged;
+    const base = refEntry(
+      event,
+      'wrote a prescription in the visit of',
+      override ? 'prescription.createdWithWarning' : 'prescription.created',
+    );
+    return {
+      ...base,
+      summary: override
+        ? `${base.summary}, confirming an allergy warning`
+        : base.summary,
+      metadata: {
+        ...refMetadata(p),
+        itemCount: p.itemCount,
+        allergyWarningAcknowledged: override,
+      },
+    };
+  },
+
+  'prescription.cancelled': (event) => ({
+    ...refEntry(
+      event,
+      'cancelled a prescription in the visit of',
+      'prescription.cancelled',
+    ),
+    metadata: {
+      ...refMetadata(event.payload),
+      itemCount: event.payload.itemCount,
+    },
+  }),
+
   'diagnosis.removed': (event) =>
     refEntry(
       event,

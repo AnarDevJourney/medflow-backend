@@ -13,6 +13,8 @@ export const RecordEvents = {
   VITALS_RECORDED: 'vitals.recorded',
   DIAGNOSIS_ADDED: 'diagnosis.added',
   DIAGNOSIS_REMOVED: 'diagnosis.removed',
+  PRESCRIPTION_CREATED: 'prescription.created',
+  PRESCRIPTION_CANCELLED: 'prescription.cancelled',
   ICD10_UPDATED: 'icd10.updated',
 } as const;
 
@@ -64,6 +66,15 @@ export interface DiagnosisPayload extends EncounterRefPayload {
   primary: boolean;
 }
 
+// A prescription was written / cancelled in an open visit. How many
+// lines, and whether the doctor overrode an allergy warning (audit) —
+// never the drugs.
+export interface PrescriptionPayload extends EncounterRefPayload {
+  prescriptionId: string;
+  itemCount: number;
+  allergyWarningAcknowledged: boolean;
+}
+
 // An admin changed a catalogue entry (activated, deactivated, named it).
 // Aggregate ICD10_CODE, id = icd10AggregateId(code).
 export interface Icd10UpdatedPayload {
@@ -95,5 +106,7 @@ export interface RecordEventPayloads {
   [RecordEvents.VITALS_RECORDED]: VitalsRecordedPayload;
   [RecordEvents.DIAGNOSIS_ADDED]: DiagnosisPayload;
   [RecordEvents.DIAGNOSIS_REMOVED]: DiagnosisPayload;
+  [RecordEvents.PRESCRIPTION_CREATED]: PrescriptionPayload;
+  [RecordEvents.PRESCRIPTION_CANCELLED]: PrescriptionPayload;
   [RecordEvents.ICD10_UPDATED]: Icd10UpdatedPayload;
 }

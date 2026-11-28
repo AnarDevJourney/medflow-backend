@@ -34,6 +34,7 @@ export const SERVICES: readonly ServiceRoute[] = [
       '/encounters',
       '/lab-orders',
       '/icd10',
+      '/medications',
       '/lab-tests',
       '/records',
     ],

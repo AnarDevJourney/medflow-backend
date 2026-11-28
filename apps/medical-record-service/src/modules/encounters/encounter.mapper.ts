@@ -1,6 +1,8 @@
 import type { AppointmentTypeName, EncounterPayload } from '@medflow/contracts';
 import { Diagnosis } from './entities/diagnosis.entity';
 import { Encounter } from './entities/encounter.entity';
+import { PrescriptionItem } from './entities/prescription-item.entity';
+import { Prescription } from './entities/prescription.entity';
 import { VitalSigns } from './entities/vital-signs.entity';
 
 export interface EncounterResponse {
@@ -131,9 +133,78 @@ export const toDiagnosisResponse = (
   createdAt: row.createdAt.toISOString(),
 });
 
+// The catalogue's local names of a line's drug (the UI shows them)
+export interface MedicationNames {
+  nameAz: string | null;
+  nameRu: string | null;
+  drugClass: string;
+}
+
+export interface PrescriptionItemResponse {
+  id: string;
+  // null = typed by hand
+  medicationId: string | null;
+  medicationName: string;
+  medicationNameAz: string | null;
+  medicationNameRu: string | null;
+  drugClass: string | null;
+  form: string | null;
+  dosage: string;
+  frequency: string;
+  route: string;
+  durationDays: number;
+  instructions: string | null;
+}
+
+export interface PrescriptionResponse {
+  id: string;
+  status: string;
+  notes: string | null;
+  allergyWarningAcknowledged: boolean;
+  doctorId: string;
+  doctorName: string;
+  createdAt: string;
+  cancelledAt: string | null;
+  items: PrescriptionItemResponse[];
+}
+
+export const toPrescriptionResponse = (
+  row: Prescription,
+  items: PrescriptionItem[],
+  names: Map<string, MedicationNames>,
+): PrescriptionResponse => ({
+  id: row.id,
+  status: row.status,
+  notes: row.notes,
+  allergyWarningAcknowledged: row.allergyWarningAcknowledged,
+  doctorId: row.doctorId,
+  doctorName: row.doctorName,
+  createdAt: row.createdAt.toISOString(),
+  cancelledAt: row.cancelledAt?.toISOString() ?? null,
+  items: items.map((i) => {
+    const n = i.medicationId ? names.get(i.medicationId) : undefined;
+    return {
+      id: i.id,
+      medicationId: i.medicationId,
+      medicationName: i.medicationName,
+      medicationNameAz: n?.nameAz ?? null,
+      medicationNameRu: n?.nameRu ?? null,
+      drugClass: n?.drugClass ?? null,
+      form: i.form,
+      dosage: i.dosage,
+      frequency: i.frequency,
+      route: i.route,
+      durationDays: i.durationDays,
+      instructions: i.instructions,
+    };
+  }),
+});
+
 // GET /encounters/:id and every write in a visit: the visit with its
-// measurements (newest first) and diagnoses (primary first)
+// measurements (newest first), diagnoses (primary first) and
+// prescriptions (newest first, cancelled ones too)
 export interface EncounterDetailResponse extends EncounterResponse {
   vitals: VitalsResponse[];
   diagnoses: DiagnosisResponse[];
+  prescriptions: PrescriptionResponse[];
 }

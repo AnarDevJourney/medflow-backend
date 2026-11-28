@@ -165,6 +165,8 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-medflow}:${POSTGRES_PASSWORD:-secret}@postgres:5432/record_db
       # Start visit: the appointment (status, doctor, snapshots)
       APPOINTMENT_SERVICE_URL: http://appointment-service:3004
+      # Prescriptions: the patient's allergies (allergy check)
+      PATIENT_SERVICE_URL: http://patient-service:3003
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy } # outbox poller (BullMQ)
