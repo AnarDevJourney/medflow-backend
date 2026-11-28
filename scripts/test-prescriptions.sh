@@ -51,6 +51,10 @@ line() { # line <medicationId> [extra json] → a prescription line
 typed() { echo "{\"medicationName\":\"$1\",\"dosage\":\"1 g\",\"frequency\":\"2 times a day\",\"durationDays\":3}"; }
 rxcount() { rq "select count(*) from prescriptions where encounter_id='$1'"; }
 cleanup() {
+  # closed test visits become invoices (billing) and accountant notifications
+  q billing_db "delete from outbox_events where aggregate_id in (select id from invoices where patient_name like '% Zt%')" >/dev/null
+  q billing_db "delete from invoices where patient_name like '% Zt%'" >/dev/null
+  q notification_db "delete from notifications where type='INVOICE_CREATED' and params->>'name' like '% Zt%'" >/dev/null
   rq "delete from outbox_events where aggregate_id in (select id from encounters where patient_name like '% Zt%')" >/dev/null
   rq "delete from encounters where patient_name like '% Zt%'" >/dev/null
   aq "delete from appointments where patient_name like '% Zt%'" >/dev/null

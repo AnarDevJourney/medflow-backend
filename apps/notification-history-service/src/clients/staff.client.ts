@@ -32,9 +32,9 @@ export class StaffClient {
     };
   }
 
-  // User ids of the active staff with that role in the department
-  async userIds(role: Role, departmentId: string): Promise<string[]> {
-    const key = `notify:staff:${role}:${departmentId}`;
+  // User ids of the active staff with that role (in the department)
+  async userIds(role: Role, departmentId?: string): Promise<string[]> {
+    const key = `notify:staff:${role}:${departmentId ?? 'all'}`;
     try {
       const cached = await this.redis.get(key);
       if (cached !== null) return JSON.parse(cached) as string[];
@@ -45,7 +45,7 @@ export class StaffClient {
       (await internalGet<{ userId: string }[]>(
         this.logger,
         this.service,
-        `/internal/staff?role=${role}&departmentId=${encodeURIComponent(departmentId)}`,
+        `/internal/staff?role=${role}${departmentId ? `&departmentId=${encodeURIComponent(departmentId)}` : ''}`,
       )) ?? [];
     const ids = list.map((s) => s.userId);
     await this.redis

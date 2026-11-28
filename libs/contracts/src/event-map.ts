@@ -1,6 +1,7 @@
 import { EventEnvelope } from './envelope';
 import { AppointmentEventPayloads } from './events/appointment.events';
 import { AuthEventPayloads } from './events/auth.events';
+import { BillingEventPayloads } from './events/billing.events';
 import { ConfigurationsEventPayloads } from './events/configurations.events';
 import { PatientEventPayloads } from './events/patient.events';
 import { RecordEventPayloads } from './events/record.events';
@@ -13,7 +14,8 @@ export type EventPayloadMap = AuthEventPayloads &
   StaffEventPayloads &
   PatientEventPayloads &
   AppointmentEventPayloads &
-  RecordEventPayloads;
+  RecordEventPayloads &
+  BillingEventPayloads;
 
 export type EventType = keyof EventPayloadMap;
 

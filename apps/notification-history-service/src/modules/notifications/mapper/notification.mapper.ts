@@ -5,6 +5,7 @@ import { Notification } from '../entities/notification.entity';
 import { appointmentNotifications } from './appointment.notifications';
 import { StaffClient } from '../../../clients/staff.client';
 import { authNotifications } from './auth.notifications';
+import { billingNotifications } from './billing.notifications';
 import {
   NotificationContext,
   NotificationDraft,
@@ -23,6 +24,7 @@ const TEMPLATES: NotificationTemplates = {
   ...authNotifications,
   ...appointmentNotifications,
   ...recordNotifications,
+  ...billingNotifications,
 };
 
 // (eventType, envelope) → notification rows, one per recipient (DOC 6.7)
@@ -40,6 +42,11 @@ export class NotificationMapper {
           this.logger.warn(
             `Nurses of ${departmentId} unknown: ${error.message}`,
           );
+          return [];
+        }),
+      accountants: () =>
+        staff.userIds(Role.ACCOUNTANT).catch((error: Error) => {
+          this.logger.warn(`Accountants unknown: ${error.message}`);
           return [];
         }),
     };

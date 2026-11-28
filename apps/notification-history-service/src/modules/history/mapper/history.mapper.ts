@@ -11,6 +11,7 @@ import {
   NOT_IN_HISTORY,
 } from './history-template';
 import { patientTemplates } from './patient.templates';
+import { billingTemplates } from './billing.templates';
 import { recordTemplates } from './record.templates';
 import { staffTemplates } from './staff.templates';
 
@@ -25,6 +26,7 @@ const TEMPLATES: HistoryTemplates<HistoryEventType> = {
   ...patientTemplates,
   ...appointmentTemplates,
   ...recordTemplates,
+  ...billingTemplates,
 };
 
 const SKIPPED: ReadonlySet<string> = new Set(NOT_IN_HISTORY);

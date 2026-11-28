@@ -18,6 +18,7 @@ export interface NotificationDraft {
 // staff-service through this
 export interface NotificationContext {
   nursesOf: (departmentId: string) => Promise<string[]>;
+  accountants: () => Promise<string[]>;
 }
 
 // Only the events that notify someone have a template; every other event

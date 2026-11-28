@@ -52,6 +52,10 @@ queue() { as $1 "$L/queue${2:+?departmentId=$2}"; }
 oid() { rq "select id from lab_orders where encounter_id='$1' and test_code='$2' and status <> 'CANCELLED'"; } # oid <visit> <code>
 NURSE_ID=
 cleanup() {
+  # closed test visits become invoices (billing) and accountant notifications
+  q billing_db "delete from outbox_events where aggregate_id in (select id from invoices where patient_name like '% Zt%')" >/dev/null
+  q billing_db "delete from invoices where patient_name like '% Zt%'" >/dev/null
+  q notification_db "delete from notifications where type='INVOICE_CREATED' and params->>'name' like '% Zt%'" >/dev/null
   rq "delete from outbox_events where aggregate_id in (select id from encounters where patient_name like '% Zt%')" >/dev/null
   rq "delete from encounters where patient_name like '% Zt%'" >/dev/null
   aq "delete from appointments where patient_name like '% Zt%'" >/dev/null
