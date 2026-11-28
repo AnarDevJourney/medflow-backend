@@ -8,6 +8,8 @@ export const BillingEvents = {
   SERVICE_CREATED: 'service_catalog.created',
   SERVICE_UPDATED: 'service_catalog.updated',
   INVOICE_CREATED: 'invoice.created',
+  INVOICE_ISSUED: 'invoice.issued',
+  INVOICE_CANCELLED: 'invoice.cancelled',
 } as const;
 
 export type ServiceCategoryName = 'CONSULTATION' | 'LAB_TEST' | 'OTHER';
@@ -43,6 +45,10 @@ export interface InvoicePayload {
   itemCount: number;
   total: string; // '72.00'
   currency: 'AZN';
+  // issued: when it has to be paid (clinic day)
+  dueDate: string | null;
+  // cancelled: why (the accountant's words — not clinical)
+  cancelReason: string | null;
 }
 
 export function serviceAggregateId(code: string): string {
@@ -57,4 +63,6 @@ export interface BillingEventPayloads {
   [BillingEvents.SERVICE_CREATED]: ServiceCatalogPayload;
   [BillingEvents.SERVICE_UPDATED]: ServiceCatalogPayload;
   [BillingEvents.INVOICE_CREATED]: InvoicePayload;
+  [BillingEvents.INVOICE_ISSUED]: InvoicePayload;
+  [BillingEvents.INVOICE_CANCELLED]: InvoicePayload;
 }

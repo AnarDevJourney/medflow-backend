@@ -1,9 +1,13 @@
 import { EntityManager, In } from 'typeorm';
 import { ServiceCatalogItem } from '../catalog/entities/service-catalog-item.entity';
-import { Invoice } from './entities/invoice.entity';
+import { Invoice, InvoiceStatus } from './entities/invoice.entity';
 import { InvoiceItem } from './entities/invoice-item.entity';
 
 const money = (v: string | number) => Number(v).toFixed(2);
+const clinicToday = () =>
+  new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Baku' }).format(
+    new Date(),
+  );
 
 export interface InvoiceItemResponse {
   id: string;
@@ -35,6 +39,8 @@ export interface InvoiceResponse {
   total: string;
   paidAmount: string;
   balance: string;
+  // issued / partly paid and past its due date (clinic day)
+  isOverdue: boolean;
   currency: string;
   issuedAt: string | null;
   dueDate: string | null;
@@ -60,6 +66,7 @@ export async function toInvoiceResponses(
     ? await em.findBy(ServiceCatalogItem, { code: In(codes) })
     : [];
   const byCode = new Map(services.map((s) => [s.code, s]));
+  const today = clinicToday();
   return invoices.map((inv) => ({
     id: inv.id,
     invoiceNumber: inv.invoiceNumber,
@@ -77,6 +84,11 @@ export async function toInvoiceResponses(
     total: money(inv.total),
     paidAmount: money(inv.paidAmount),
     balance: money(Number(inv.total) - Number(inv.paidAmount)),
+    isOverdue:
+      (inv.status === InvoiceStatus.ISSUED ||
+        inv.status === InvoiceStatus.PARTIALLY_PAID) &&
+      inv.dueDate !== null &&
+      inv.dueDate < today,
     currency: inv.currency,
     issuedAt: inv.issuedAt?.toISOString() ?? null,
     dueDate: inv.dueDate,

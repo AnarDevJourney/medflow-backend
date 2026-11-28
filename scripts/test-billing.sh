@@ -10,6 +10,10 @@
 # or a second event for the same visit never makes a second invoice,
 # invoice.created → history (patient timeline) + accountants' notification,
 # who may read an invoice.
+# 9.3 the accountant's side: list (filters, search, sort, counts), draft
+# lines (add / merge / quantity / remove, switched-off service), discount
+# (never above the subtotal), issue (14 days to pay, frozen after),
+# overdue, cancel (reason, never with payments), events + history.
 # Needs the Docker stack: ./scripts/run-all.sh, then ./scripts/test-billing.sh
 # Test services use codes starting with ZT- and are deleted at the end (history rows stay).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -206,6 +210,89 @@ check "  history on the patient's timeline, by the system" "1|$P1|" \
   "$(wait_for 1 notification_db "select count(*) from action_history where entity_id='$I1' and summary_key='invoice.created'")|$(hq "select patient_id from action_history where entity_id='$I1'")|$(hq "select actor_id from action_history where entity_id='$I1'")"
 check "  every accountant is notified, linked to the invoice" "$ACCOUNTANTS|/invoices?open=$I1" \
   "$(wait_for "$ACCOUNTANTS" notification_db "select count(*) from notifications where type='INVOICE_CREATED' and entity_id='$I1'")|$(hq "select distinct link from notifications where entity_id='$I1'")"
+
+echo "Invoices list (9.3)"
+redis_flush_rl
+I=$API/invoices
+check "doctor → 403" 403 "$(as $DOC $I)"
+check "receptionist reads the list" 200 "$(as $REC $I)"
+check "accountant: newest first, paginated" "200|true|20" "$(as $ACC "$I?limit=20")|$(j '.meta.total >= 3')|$(j .meta.limit)"
+check "  drafts tab" true "$(as $ACC "$I?status=DRAFT&limit=100" >/dev/null; j "[.items[].id] | index(\"$I1\") != null")"
+check "  search by MRN" "\"$I1\"" "$(as $ACC "$I?search=$MRN&sort=createdAt:asc" >/dev/null; j '.items[0].id')"
+NUM=$(bq "select invoice_number from invoices where id='$I1'")
+check "  search by number" "1|\"$NUM\"" "$(as $ACC "$I?search=$NUM" >/dev/null; j '.meta.total')|$(j '.items[0].invoiceNumber')"
+check "  one patient's invoices, biggest first" '3|"72.00"' "$(as $ACC "$I?patientId=$P1&sort=total:desc" >/dev/null; j '.meta.total')|$(j '.items[0].total')"
+check "  bad status → 400" 400 "$(as $ACC "$I?status=OPEN")"
+check "  bad sort → 400" 400 "$(as $ACC "$I?sort=patientName:asc")"
+check "counts for the tabs" true "$(as $ACC $I/counts >/dev/null; j '(.DRAFT >= 3) and has("UNPAID") and has("OVERDUE")')"
+
+echo "Draft lines and discount (9.3)"
+redis_flush_rl
+item() { as $1 -X POST $I/$2/items -H 'content-type: application/json' -d "$3"; }
+qty() { as $1 -X PATCH $I/$2/items/$3 -H 'content-type: application/json' -d "$4"; }
+del() { as $1 -X DELETE $I/$2/items/$3; }
+disc() { as $1 -X PATCH $I/$2/discount -H 'content-type: application/json' -d "$3"; }
+check "receptionist can't change it → 403" 403 "$(item $REC $I1 '{"serviceCode":"ECG"}')"
+check "add ECG (lower-case code) → 87.00" '201|"87.00"|3|"ECG"' "$(item $ACC $I1 '{"serviceCode":"ecg"}')|$(j .total)|$(j '.items | length')|$(j '.items[2].serviceCode')"
+check "ECG again ×2 → one line, quantity 3, 117.00" '201|3|3|"45.00"|"117.00"' \
+  "$(item $ACC $I1 '{"serviceCode":"ECG","quantity":2}')|$(j '.items | length')|$(j '.items[2].quantity')|$(j '.items[2].lineTotal')|$(j .total)"
+check "unknown service → 400 (field)" '400|"serviceCode"' "$(item $ACC $I1 '{"serviceCode":"NOPE"}')|$(j .error.details.field)"
+bq "update service_catalog set is_active = false where code='INJECTION'" >/dev/null
+check "switched-off service → 422 SERVICE_INACTIVE" '422|"SERVICE_INACTIVE"' "$(item $ACC $I1 '{"serviceCode":"INJECTION"}')|$(j .error.details.reason)"
+bq "update service_catalog set is_active = true where code='INJECTION'" >/dev/null
+check "quantity 100 → 400" 400 "$(item $ACC $I1 '{"serviceCode":"INJECTION","quantity":100}')"
+check "quantity as text → 400" 400 "$(item $ACC $I1 '{"serviceCode":"INJECTION","quantity":"2"}')"
+ECGI=$(as $ACC $I/$I1 >/dev/null; j '.items[] | select(.serviceCode == "ECG") | .id' | tr -d '"')
+CONI=$(j '.items[] | select(.serviceCode == "CONSULT-CARD") | .id' | tr -d '"')
+CBCI=$(j '.items[] | select(.serviceCode == "LAB-CBC") | .id' | tr -d '"')
+check "quantity 1 → 87.00" '200|"87.00"' "$(qty $ACC $I1 $ECGI '{"quantity":1}')|$(j .total)"
+check "quantity 0 → 400" 400 "$(qty $ACC $I1 $ECGI '{"quantity":0}')"
+check "a line of another invoice → 404" 404 "$(qty $ACC $I2 $ECGI '{"quantity":2}')"
+check "discount 10 → total 77.00, subtotal stays" '200|"10.00"|"87.00"|"77.00"' "$(disc $ACC $I1 '{"discountAmount":10}')|$(j .discountAmount)|$(j .subtotal)|$(j .total)"
+check "discount above the subtotal → 422 DISCOUNT_TOO_HIGH" '422|"DISCOUNT_TOO_HIGH"|"discountAmount"' "$(disc $ACC $I1 '{"discountAmount":87.01}')|$(j .error.details.reason)|$(j .error.details.field)"
+check "discount with 3 decimals → 400" 400 "$(disc $ACC $I1 '{"discountAmount":1.005}')"
+check "discount as text → 400" 400 "$(disc $ACC $I1 '{"discountAmount":"5"}')"
+disc $ACC $I1 '{"discountAmount":20}' >/dev/null
+check "remove the consultation (discount 20 still fits) → 7.00" '200|2|"27.00"|"7.00"' "$(del $ACC $I1 $CONI)|$(j '.items | length')|$(j .subtotal)|$(j .total)"
+check "removing a line that leaves less than the discount → 422, nothing removed" '422|"DISCOUNT_TOO_HIGH"|2' \
+  "$(del $ACC $I1 $CBCI)|$(j .error.details.reason)|$(bq "select count(*) from invoice_items where invoice_id='$I1'")"
+check "the line is gone → 404" 404 "$(del $ACC $I1 $CONI)"
+disc $ACC $I1 '{"discountAmount":0}' >/dev/null
+item $ACC $I1 '{"serviceCode":"CONSULT-CARD"}' >/dev/null
+check "  back to 87.00, totals equal the database" '"87.00"|87.00' "$(as $ACC $I/$I1 >/dev/null; j .total)|$(bq "select total from invoices where id='$I1'")"
+
+echo "Issue and cancel (9.3)"
+redis_flush_rl
+issue() { as $1 -X PATCH $I/$2/issue; }
+cancel() { as $1 -X PATCH $I/$2/cancel -H 'content-type: application/json' -d "$3"; }
+ONLY=$(as $ACC $I/$I2 >/dev/null; j '.items[0].id' | tr -d '"'); del $ACC $I2 $ONLY >/dev/null
+check "issue with no lines → 422 NO_ITEMS" '422|"NO_ITEMS"' "$(issue $ACC $I2)|$(j .error.details.reason)"
+check "receptionist can't issue → 403" 403 "$(issue $REC $I1)"
+DUE=$(TZ=Asia/Baku date -d '+14 days' +%F)
+check "issue → ISSUED, due in 14 days" "200|\"ISSUED\"|true|\"$DUE\"|false" "$(issue $ACC $I1)|$(j .status)|$(j '.issuedAt != null')|$(j .dueDate)|$(j .isOverdue)"
+check "issued is frozen: lines → 409" '409|"INVALID_STATUS"' "$(item $ACC $I1 '{"serviceCode":"ECG"}')|$(j .error.code)"
+check "issued is frozen: discount → 409" 409 "$(disc $ACC $I1 '{"discountAmount":1}')"
+check "issue again → 409" 409 "$(issue $ACC $I1)"
+check "  in the to-collect tab" true "$(as $ACC "$I?status=UNPAID&limit=100" >/dev/null; j "[.items[].id] | index(\"$I1\") != null")"
+bq "update invoices set due_date = current_date - 1 where id='$I1'" >/dev/null
+check "past its due date → overdue (flag, tab, count)" 'true|true|true' \
+  "$(as $ACC $I/$I1 >/dev/null; j .isOverdue)|$(as $ACC "$I?status=OVERDUE&limit=100" >/dev/null; j "[.items[].id] | index(\"$I1\") != null")|$(as $ACC $I/counts >/dev/null; j '.OVERDUE >= 1')"
+bq "update invoices set due_date = '$DUE' where id='$I1'" >/dev/null
+check "cancel without a reason → 400" 400 "$(cancel $ACC $I1 '{}')"
+check "cancel with a too short reason → 400" 400 "$(cancel $ACC $I1 '{"reason":" x "}')"
+issue $ACC $I3 >/dev/null
+bq "update invoices set paid_amount = 10, status = 'PARTIALLY_PAID' where id='$I3'" >/dev/null
+check "an invoice with payments can't be cancelled → 422 HAS_PAYMENTS" '422|"HAS_PAYMENTS"' "$(cancel $ACC $I3 '{"reason":"Wrong patient"}')|$(j .error.details.reason)"
+bq "update invoices set paid_amount = 0, status = 'ISSUED' where id='$I3'" >/dev/null
+check "cancel an issued unpaid invoice → CANCELLED with the reason" '200|"CANCELLED"|"Billed twice by mistake"|true' \
+  "$(cancel $ACC $I1 '{"reason":"  Billed twice by mistake "}')|$(j .status)|$(j .cancelReason)|$(j '.cancelledAt != null')"
+check "cancel again → 409" 409 "$(cancel $ACC $I1 '{"reason":"Again"}')"
+check "a draft can be cancelled too" '200|"CANCELLED"' "$(cancel $ACC $I2 '{"reason":"Visit was free of charge"}')|$(j .status)"
+check "  cancelled can't be issued → 409" 409 "$(issue $ACC $I2)"
+check "outbox: issued 2, cancelled 2; due date + reason in the payloads" "2|2|\"$DUE\"|\"Billed twice by mistake\"" \
+  "$(bq "select count(*) from outbox_events where event_type='invoice.issued' and aggregate_id in ('$I1','$I3')")|$(bq "select count(*) from outbox_events where event_type='invoice.cancelled' and aggregate_id in ('$I1','$I2')")|$(bq "select payload->'payload'->'dueDate' from outbox_events where event_type='invoice.issued' and aggregate_id='$I1'")|$(bq "select payload->'payload'->'cancelReason' from outbox_events where event_type='invoice.cancelled' and aggregate_id='$I1'")"
+check "  history: issued / cancelled on the patient's timeline" "1|1|$P1" \
+  "$(wait_for 1 notification_db "select count(*) from action_history where entity_id='$I1' and summary_key='invoice.issued'")|$(wait_for 1 notification_db "select count(*) from action_history where entity_id='$I1' and summary_key='invoice.cancelled'")|$(hq "select distinct patient_id from action_history where entity_id='$I1' and summary_key='invoice.cancelled'")"
 
 cleanup
 rm -rf $D

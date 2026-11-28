@@ -115,6 +115,8 @@ export class InvoiceFactoryService {
         itemCount: lines.length,
         total: Number(totals.total).toFixed(2),
         currency: 'AZN',
+        dueDate: null,
+        cancelReason: null,
       },
     });
     this.logger.log(

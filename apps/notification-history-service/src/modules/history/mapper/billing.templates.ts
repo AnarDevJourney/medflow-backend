@@ -90,4 +90,51 @@ export const billingTemplates: HistoryTemplates<BillingEventType> = {
       },
     };
   },
+
+  'invoice.issued': (event) => {
+    const p = event.payload;
+    return {
+      entityType: 'INVOICE',
+      entityId: p.invoiceId,
+      patientId: p.patientId,
+      summary: `${actorName(event)} issued invoice ${p.invoiceNumber} (${p.total} ${p.currency}) to ${p.patientName} (${p.patientMrn}), due ${p.dueDate}`,
+      message: message('invoice.issued', {
+        actor: event.actor?.name ?? null,
+        number: p.invoiceNumber,
+        total: p.total,
+        name: p.patientName,
+        mrn: p.patientMrn,
+        dueDate: p.dueDate,
+      }),
+      metadata: {
+        invoiceNumber: p.invoiceNumber,
+        mrn: p.patientMrn,
+        total: p.total,
+        dueDate: p.dueDate,
+      },
+    };
+  },
+
+  'invoice.cancelled': (event) => {
+    const p = event.payload;
+    return {
+      entityType: 'INVOICE',
+      entityId: p.invoiceId,
+      patientId: p.patientId,
+      summary: `${actorName(event)} cancelled invoice ${p.invoiceNumber} of ${p.patientName} (${p.patientMrn}): ${p.cancelReason}`,
+      message: message('invoice.cancelled', {
+        actor: event.actor?.name ?? null,
+        number: p.invoiceNumber,
+        name: p.patientName,
+        mrn: p.patientMrn,
+        reason: p.cancelReason,
+      }),
+      metadata: {
+        invoiceNumber: p.invoiceNumber,
+        mrn: p.patientMrn,
+        total: p.total,
+        cancelReason: p.cancelReason,
+      },
+    };
+  },
 };
