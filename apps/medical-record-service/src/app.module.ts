@@ -7,6 +7,7 @@ import { KafkaModule, OutboxModule } from '@medflow/kafka';
 import { envValidationSchema } from './config/env.validation';
 import { EncountersModule } from './modules/encounters/encounters.module';
 import { Icd10Module } from './modules/icd10/icd10.module';
+import { LabModule } from './modules/lab/lab.module';
 import { MedicationsModule } from './modules/medications/medications.module';
 
 @Module({
@@ -22,6 +23,7 @@ import { MedicationsModule } from './modules/medications/medications.module';
     EncountersModule,
     Icd10Module,
     MedicationsModule,
+    LabModule,
   ],
 })
 export class AppModule {}

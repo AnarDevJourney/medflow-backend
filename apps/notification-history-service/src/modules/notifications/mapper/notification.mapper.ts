@@ -1,12 +1,16 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
+import { Role } from '@medflow/common';
 import type { DomainEvent, EventEnvelope } from '@medflow/contracts';
 import { Notification } from '../entities/notification.entity';
 import { appointmentNotifications } from './appointment.notifications';
+import { StaffClient } from '../../../clients/staff.client';
 import { authNotifications } from './auth.notifications';
 import {
+  NotificationContext,
   NotificationDraft,
   NotificationTemplates,
 } from './notification-template';
+import { recordNotifications } from './record.notifications';
 
 export type NewNotification = Omit<
   Notification,
@@ -18,21 +22,44 @@ export type NewNotification = Omit<
 const TEMPLATES: NotificationTemplates = {
   ...authNotifications,
   ...appointmentNotifications,
+  ...recordNotifications,
 };
 
 // (eventType, envelope) → notification rows, one per recipient (DOC 6.7)
 @Injectable()
 export class NotificationMapper {
+  private readonly logger = new Logger(NotificationMapper.name);
+  private readonly ctx: NotificationContext;
+
+  constructor(staff: StaffClient) {
+    this.ctx = {
+      // staff-service down: the order still reaches the live lab queue, so
+      // the event is not held back for the notification
+      nursesOf: (departmentId) =>
+        staff.userIds(Role.NURSE, departmentId).catch((error: Error) => {
+          this.logger.warn(
+            `Nurses of ${departmentId} unknown: ${error.message}`,
+          );
+          return [];
+        }),
+    };
+  }
+
   // [] = the event notifies nobody
-  map(event: EventEnvelope): NewNotification[] {
+  async map(event: EventEnvelope): Promise<NewNotification[]> {
     const template = TEMPLATES[
       event.eventType as keyof NotificationTemplates
-    ] as ((event: DomainEvent) => NotificationDraft[]) | undefined;
+    ] as
+      | ((
+          event: DomainEvent,
+          ctx: NotificationContext,
+        ) => NotificationDraft[] | Promise<NotificationDraft[]>)
+      | undefined;
     if (!template) return [];
 
     // One row per recipient, even if a template lists someone twice
     const drafts = new Map<string, NotificationDraft>();
-    for (const draft of template(event as DomainEvent)) {
+    for (const draft of await template(event as DomainEvent, this.ctx)) {
       drafts.set(draft.recipientId, draft);
     }
     return [...drafts.values()].map((draft) => ({

@@ -24,6 +24,8 @@ export const envValidationSchema = Joi.object({
   REDIS_URL: Joi.string()
     .uri({ scheme: ['redis', 'rediss'] })
     .required(),
+  // Recipients by role / department (a new lab order → the nurses)
+  STAFF_SERVICE_URL: Joi.string().uri().required(),
 
   // Emails (phase 4.3): Kafka batch → email_logs, then BullMQ → SMTP
   EMAIL_BATCH_MAX_BYTES: Joi.number()

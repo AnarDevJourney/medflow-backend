@@ -1,4 +1,5 @@
 import type { AppointmentTypeName, EncounterPayload } from '@medflow/contracts';
+import type { LabOrderResponse } from '../lab/lab.mapper';
 import { Diagnosis } from './entities/diagnosis.entity';
 import { Encounter } from './entities/encounter.entity';
 import { PrescriptionItem } from './entities/prescription-item.entity';
@@ -202,9 +203,11 @@ export const toPrescriptionResponse = (
 
 // GET /encounters/:id and every write in a visit: the visit with its
 // measurements (newest first), diagnoses (primary first) and
-// prescriptions (newest first, cancelled ones too)
+// prescriptions and lab orders (newest first, cancelled ones too)
 export interface EncounterDetailResponse extends EncounterResponse {
   vitals: VitalsResponse[];
   diagnoses: DiagnosisResponse[];
   prescriptions: PrescriptionResponse[];
+  // newest first, cancelled ones too
+  labOrders: LabOrderResponse[];
 }

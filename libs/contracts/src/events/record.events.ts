@@ -15,6 +15,10 @@ export const RecordEvents = {
   DIAGNOSIS_REMOVED: 'diagnosis.removed',
   PRESCRIPTION_CREATED: 'prescription.created',
   PRESCRIPTION_CANCELLED: 'prescription.cancelled',
+  LAB_ORDER_CREATED: 'lab_order.created',
+  LAB_ORDER_SAMPLE_COLLECTED: 'lab_order.sample_collected',
+  LAB_ORDER_COMPLETED: 'lab_order.completed',
+  LAB_ORDER_CANCELLED: 'lab_order.cancelled',
   ICD10_UPDATED: 'icd10.updated',
 } as const;
 
@@ -75,6 +79,25 @@ export interface PrescriptionPayload extends EncounterRefPayload {
   allergyWarningAcknowledged: boolean;
 }
 
+export type LabPriorityName = 'ROUTINE' | 'URGENT';
+
+// A lab order changed (DOC 6.5). The ordering doctor = doctorId. Which test
+// and how urgent (the nurses' queue and notifications need it) — never the
+// result values. departmentId = whose nurses process it.
+export interface LabOrderPayload extends EncounterRefPayload {
+  labOrderId: string;
+  testCode: string;
+  testName: string;
+  priority: LabPriorityName;
+  departmentId: string;
+}
+
+// The result is in; abnormal → the doctor's notification is urgent
+export interface LabOrderCompletedPayload extends LabOrderPayload {
+  isAbnormal: boolean;
+  completedAt: string;
+}
+
 // An admin changed a catalogue entry (activated, deactivated, named it).
 // Aggregate ICD10_CODE, id = icd10AggregateId(code).
 export interface Icd10UpdatedPayload {
@@ -108,5 +131,9 @@ export interface RecordEventPayloads {
   [RecordEvents.DIAGNOSIS_REMOVED]: DiagnosisPayload;
   [RecordEvents.PRESCRIPTION_CREATED]: PrescriptionPayload;
   [RecordEvents.PRESCRIPTION_CANCELLED]: PrescriptionPayload;
+  [RecordEvents.LAB_ORDER_CREATED]: LabOrderPayload;
+  [RecordEvents.LAB_ORDER_SAMPLE_COLLECTED]: LabOrderPayload;
+  [RecordEvents.LAB_ORDER_COMPLETED]: LabOrderCompletedPayload;
+  [RecordEvents.LAB_ORDER_CANCELLED]: LabOrderPayload;
   [RecordEvents.ICD10_UPDATED]: Icd10UpdatedPayload;
 }

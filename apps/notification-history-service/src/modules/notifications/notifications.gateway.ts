@@ -39,6 +39,7 @@ export const SERVER_EVENTS = {
   SESSION_REVOKED: 'session:revoked', // logged out elsewhere / deactivated → login
   PERMISSIONS: 'permissions:updated', // { role, permissions } — the role's new list
   APPOINTMENTS: 'appointments:changed', // { dates } — clinic days whose appointments changed
+  LAB_QUEUE: 'lab-queue:updated', // { departmentIds } — lab orders of these departments changed
 } as const;
 
 interface SocketUser {
@@ -131,21 +132,40 @@ export class NotificationsGateway
   // catalog defaults); the payload is just the clinic days.
   async pushAppointmentsChanged(dates: string[]) {
     if (dates.length === 0) return;
+    const roles = await this.rolesWith('appointments.read');
+    if (roles.length === 0) return;
+    this.server
+      .to(roles.map((role) => ROOMS.role(role)))
+      .emit(SERVER_EVENTS.APPOINTMENTS, { dates: [...new Set(dates)] });
+  }
+
+  // Lab orders changed: open lab queues refetch (roles holding lab.process)
+  async pushLabQueueChanged(departmentIds: string[]) {
+    if (departmentIds.length === 0) return;
+    const roles = await this.rolesWith('lab.process');
+    if (roles.length === 0) return;
+    this.server
+      .to(roles.map((role) => ROOMS.role(role)))
+      .emit(SERVER_EVENTS.LAB_QUEUE, { departmentIds });
+  }
+
+  // Roles that hold a permission: Redis cache of configurations-service,
+  // else the catalog defaults
+  private async rolesWith(
+    permission: keyof typeof PERMISSIONS,
+  ): Promise<Role[]> {
     const roles: Role[] = [];
     for (const role of Object.values(Role)) {
       const cached = await this.redis.get(permissionsCacheKey(role));
       const allowed =
         cached !== null
-          ? cached.split(',').includes('appointments.read')
-          : (
-              PERMISSIONS['appointments.read'].defaultRoles as readonly Role[]
-            ).includes(role);
+          ? cached.split(',').includes(permission)
+          : (PERMISSIONS[permission].defaultRoles as readonly Role[]).includes(
+              role,
+            );
       if (allowed) roles.push(role);
     }
-    if (roles.length === 0) return;
-    this.server
-      .to(roles.map((role) => ROOMS.role(role)))
-      .emit(SERVER_EVENTS.APPOINTMENTS, { dates: [...new Set(dates)] });
+    return roles;
   }
 
   // Fresh unread counts of several users with one query

@@ -37,5 +37,6 @@ import { VitalsService } from './vitals.service';
     AppointmentClient,
     PatientClient,
   ],
+  exports: [EncounterDetailService],
 })
 export class EncountersModule {}

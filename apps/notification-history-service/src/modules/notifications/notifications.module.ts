@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { JwtModule } from '@nestjs/jwt';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { StaffClient } from '../../clients/staff.client';
 import { NotificationsConsumer } from '../../consumers/notifications.consumer';
 import { Notification } from './entities/notification.entity';
 import { NotificationMapper } from './mapper/notification.mapper';
@@ -27,6 +28,7 @@ import { NotificationsService } from './notifications.service';
     NotificationsGateway,
     NotificationMapper,
     NotificationsConsumer,
+    StaffClient,
   ],
 })
 export class NotificationsModule {}

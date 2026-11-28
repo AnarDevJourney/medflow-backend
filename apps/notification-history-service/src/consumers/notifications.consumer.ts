@@ -64,7 +64,7 @@ export class NotificationsConsumer extends BaseBatchConsumer<
       config.getOrThrow<number>('NOTIFICATION_PUSH_MAX_AGE_SECONDS') * 1000;
   }
 
-  protected toRows(event: EventEnvelope): NewNotification[] {
+  protected toRows(event: EventEnvelope): Promise<NewNotification[]> {
     return this.mapper.map(event);
   }
 
@@ -137,6 +137,16 @@ export class NotificationsConsumer extends BaseBatchConsumer<
       }
     }
     await this.gateway.pushAppointmentsChanged([...days]);
+
+    // Live lab queues: the departments whose orders changed
+    const departments = new Set<string>();
+    for (const event of events) {
+      if (!event.eventType.startsWith('lab_order.')) continue;
+      if (Date.now() - Date.parse(event.occurredAt) > this.pushMaxAgeMs)
+        continue;
+      departments.add((event.payload as { departmentId: string }).departmentId);
+    }
+    await this.gateway.pushLabQueueChanged([...departments]);
 
     for (const event of events) {
       // A replayed old list must not reach the clients

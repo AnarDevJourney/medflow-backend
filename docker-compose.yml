@@ -211,6 +211,7 @@ services:
       NOTIFICATION_BATCH_MAX_BYTES: 1048576 # 1 MB per notifications batch
       NOTIFICATION_PUSH_MAX_AGE_SECONDS: 600 # older events: stored, not pushed live
       JWT_ACCESS_SECRET: *jwt-secret # Socket.io handshake
+      STAFF_SERVICE_URL: http://staff-service:3002 # lab order → the department's nurses
       EMAIL_BATCH_MAX_BYTES: 1048576
       EMAIL_CONCURRENCY: 5
       EMAIL_RATE_LIMIT_PER_SECOND: 10

@@ -1,5 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { DataSource, EntityManager, In } from 'typeorm';
+import { LabOrder } from '../lab/entities/lab-order.entity';
+import { toLabOrderResponses } from '../lab/lab.mapper';
 import { Medication } from '../medications/entities/medication.entity';
 import {
   EncounterDetailResponse,
@@ -18,7 +20,7 @@ import { Prescription } from './entities/prescription.entity';
 import { VitalSigns } from './entities/vital-signs.entity';
 
 // Builds the full visit the API returns: notes + vitals + diagnoses +
-// prescriptions. Every
+// prescriptions + lab orders. Every
 // write in a visit answers with it, so the page simply replaces its copy.
 @Injectable()
 export class EncounterDetailService {
@@ -69,6 +71,13 @@ export class EncounterDetailService {
         ),
       ),
       prescriptions: await this.prescriptions(row.id, em),
+      labOrders: await toLabOrderResponses(
+        em,
+        await em.find(LabOrder, {
+          where: { encounterId: row.id },
+          order: { createdAt: 'DESC', id: 'DESC' },
+        }),
+      ),
     };
   }
 

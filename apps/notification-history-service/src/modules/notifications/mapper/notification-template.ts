@@ -14,10 +14,17 @@ export interface NotificationDraft {
   params?: Record<string, string | null>;
 }
 
+// Recipients a payload cannot name (all nurses of a department) come from
+// staff-service through this
+export interface NotificationContext {
+  nursesOf: (departmentId: string) => Promise<string[]>;
+}
+
 // Only the events that notify someone have a template; every other event
-// produces no notification. Recipients come from the payload; events for a
-// role / department (e.g. all nurses of a department) will resolve them via
-// staff-service (phase 5+).
+// produces no notification. Recipients come from the payload or the context.
 export type NotificationTemplates = {
-  [K in EventType]?: (event: DomainEvent<K>) => NotificationDraft[];
+  [K in EventType]?: (
+    event: DomainEvent<K>,
+    ctx: NotificationContext,
+  ) => NotificationDraft[] | Promise<NotificationDraft[]>;
 };

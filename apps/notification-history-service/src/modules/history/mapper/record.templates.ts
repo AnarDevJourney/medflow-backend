@@ -3,6 +3,7 @@ import type {
   DomainEvent,
   EncounterPayload,
   EncounterRefPayload,
+  LabOrderPayload,
   RecordEventPayloads,
 } from '@medflow/contracts';
 import {
@@ -119,6 +120,32 @@ export const recordTemplates: HistoryTemplates<RecordEventType> = {
     },
   }),
 
+  // Lab orders: which visit and who — never the test or its values
+  'lab_order.created': (event) =>
+    labEntry(event, 'ordered a lab test in the visit of', 'labOrder.created'),
+
+  'lab_order.sample_collected': (event) =>
+    labEntry(event, 'collected a lab sample of', 'labOrder.sampleCollected'),
+
+  'lab_order.completed': (event) => {
+    const base = labEntry(
+      event,
+      'entered a lab result of',
+      'labOrder.completed',
+    );
+    return {
+      ...base,
+      metadata: { ...base.metadata, completedAt: event.payload.completedAt },
+    };
+  },
+
+  'lab_order.cancelled': (event) =>
+    labEntry(
+      event,
+      'cancelled a lab order in the visit of',
+      'labOrder.cancelled',
+    ),
+
   'diagnosis.removed': (event) =>
     refEntry(
       event,
@@ -128,6 +155,20 @@ export const recordTemplates: HistoryTemplates<RecordEventType> = {
 };
 
 const who = (p: EncounterRefPayload) => `${p.patientName} (${p.patientMrn})`;
+
+// A lab order event: the visit is the entity, priority in the metadata
+function labEntry(
+  event: DomainEvent<RecordEventType>,
+  text: string,
+  key: string,
+): HistoryEntry {
+  const base = refEntry(event, text, key);
+  const p = event.payload as LabOrderPayload;
+  return {
+    ...base,
+    metadata: { ...base.metadata, priority: p.priority },
+  };
+}
 
 const refMetadata = (p: EncounterRefPayload) => ({
   mrn: p.patientMrn,
