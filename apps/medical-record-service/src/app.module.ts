@@ -8,6 +8,7 @@ import { envValidationSchema } from './config/env.validation';
 import { EncountersModule } from './modules/encounters/encounters.module';
 import { Icd10Module } from './modules/icd10/icd10.module';
 import { LabModule } from './modules/lab/lab.module';
+import { RecordsModule } from './modules/records/records.module';
 import { MedicationsModule } from './modules/medications/medications.module';
 
 @Module({
@@ -24,6 +25,7 @@ import { MedicationsModule } from './modules/medications/medications.module';
     Icd10Module,
     MedicationsModule,
     LabModule,
+    RecordsModule,
   ],
 })
 export class AppModule {}
