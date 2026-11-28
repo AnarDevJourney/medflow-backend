@@ -10,6 +10,8 @@ export const BillingEvents = {
   INVOICE_CREATED: 'invoice.created',
   INVOICE_ISSUED: 'invoice.issued',
   INVOICE_CANCELLED: 'invoice.cancelled',
+  PAYMENT_RECEIVED: 'payment.received',
+  INVOICE_PAID: 'invoice.paid',
 } as const;
 
 export type ServiceCategoryName = 'CONSULTATION' | 'LAB_TEST' | 'OTHER';
@@ -51,6 +53,36 @@ export interface InvoicePayload {
   cancelReason: string | null;
 }
 
+export type PaymentMethodName = 'CASH' | 'CARD' | 'BANK_TRANSFER';
+
+// Money was taken for an invoice (desk or accountant)
+export interface PaymentPayload extends InvoicePayload {
+  paymentId: string;
+  amount: string;
+  method: PaymentMethodName;
+  paidAmount: string; // after this payment
+  balance: string;
+}
+
+// The invoice is fully paid → the patient's receipt email. Lines and
+// payments are for the receipt only (the history template never shows
+// the services).
+export interface InvoicePaidPayload extends InvoicePayload {
+  patientEmail: string | null;
+  doctorName: string;
+  departmentName: string;
+  paidAt: string;
+  subtotal: string;
+  discountAmount: string;
+  lines: {
+    description: string;
+    quantity: number;
+    unitPrice: string;
+    lineTotal: string;
+  }[];
+  payments: { amount: string; method: PaymentMethodName; paidAt: string }[];
+}
+
 export function serviceAggregateId(code: string): string {
   const hash = createHash('sha1').update(`medflow:service:${code}`).digest();
   hash[6] = (hash[6] & 0x0f) | 0x50;
@@ -65,4 +97,6 @@ export interface BillingEventPayloads {
   [BillingEvents.INVOICE_CREATED]: InvoicePayload;
   [BillingEvents.INVOICE_ISSUED]: InvoicePayload;
   [BillingEvents.INVOICE_CANCELLED]: InvoicePayload;
+  [BillingEvents.PAYMENT_RECEIVED]: PaymentPayload;
+  [BillingEvents.INVOICE_PAID]: InvoicePaidPayload;
 }

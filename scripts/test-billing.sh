@@ -14,6 +14,9 @@
 # lines (add / merge / quantity / remove, switched-off service), discount
 # (never above the subtotal), issue (14 days to pay, frozen after),
 # overdue, cancel (reason, never with payments), events + history.
+# 9.4 payments: who, only issued invoices, amount checks (never above the
+# balance), partial → paid, two payments at once (row lock), events,
+# history, the patient's receipt email. 9.5: revenue statistics.
 # Needs the Docker stack: ./scripts/run-all.sh, then ./scripts/test-billing.sh
 # Test services use codes starting with ZT- and are deleted at the end (history rows stay).
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -42,6 +45,7 @@ add() { as $1 -X POST $C -H 'content-type: application/json' -d "$2"; }
 upd() { as $1 -X PATCH "$C/$2" -H 'content-type: application/json' -d "$3"; }
 TAG=$(tr -dc 'A-Z' </dev/urandom | head -c 5)
 cleanup() {
+  bq "delete from payments where invoice_id in (select id from invoices where patient_name like '% Zt%')" >/dev/null
   bq "delete from outbox_events where aggregate_id in (select id from invoices where patient_name like '% Zt%')" >/dev/null
   bq "delete from invoices where patient_name like '% Zt%'" >/dev/null
   hq "delete from notifications where type='INVOICE_CREATED' and params->>'name' like '% Zt%'" >/dev/null
@@ -293,6 +297,67 @@ check "outbox: issued 2, cancelled 2; due date + reason in the payloads" "2|2|\"
   "$(bq "select count(*) from outbox_events where event_type='invoice.issued' and aggregate_id in ('$I1','$I3')")|$(bq "select count(*) from outbox_events where event_type='invoice.cancelled' and aggregate_id in ('$I1','$I2')")|$(bq "select payload->'payload'->'dueDate' from outbox_events where event_type='invoice.issued' and aggregate_id='$I1'")|$(bq "select payload->'payload'->'cancelReason' from outbox_events where event_type='invoice.cancelled' and aggregate_id='$I1'")"
 check "  history: issued / cancelled on the patient's timeline" "1|1|$P1" \
   "$(wait_for 1 notification_db "select count(*) from action_history where entity_id='$I1' and summary_key='invoice.issued'")|$(wait_for 1 notification_db "select count(*) from action_history where entity_id='$I1' and summary_key='invoice.cancelled'")|$(hq "select distinct patient_id from action_history where entity_id='$I1' and summary_key='invoice.cancelled'")"
+
+echo "Payments (9.4)"
+redis_flush_rl
+pay() { as $1 -X POST $I/$2/payments -H 'content-type: application/json' -d "$3"; }
+V4=$(visit $(ins 00:44 FOLLOW_UP $CARD CARD)); I4=$(inv $V4)
+check "doctor → 403" 403 "$(pay $DOC $I3 '{"amount":5,"method":"CASH"}')"
+check "nurse → 403" 403 "$(pay $NUR $I3 '{"amount":5,"method":"CASH"}')"
+check "admin → 403 (reads, doesn't take money)" 403 "$(pay $ADM $I3 '{"amount":5,"method":"CASH"}')"
+check "a draft can't be paid → 409" '409|"INVALID_STATUS"' "$(pay $ACC $I4 '{"amount":5,"method":"CASH"}')|$(j .error.code)"
+check "a cancelled invoice can't be paid → 409" 409 "$(pay $ACC $I1 '{"amount":5,"method":"CASH"}')"
+check "amount 0 → 400" 400 "$(pay $REC $I3 '{"amount":0,"method":"CASH"}')"
+check "amount as text → 400" 400 "$(pay $REC $I3 '{"amount":"10","method":"CASH"}')"
+check "3 decimals → 400" 400 "$(pay $REC $I3 '{"amount":1.005,"method":"CASH"}')"
+check "unknown method → 400" 400 "$(pay $REC $I3 '{"amount":5,"method":"CRYPTO"}')"
+check "more than the balance → 422 with the balance" '422|"AMOUNT_EXCEEDS_BALANCE"|"40.00"' \
+  "$(pay $REC $I3 '{"amount":40.01,"method":"CASH"}')|$(j .error.details.reason)|$(j .error.details.balance)"
+check "receptionist takes 15 in cash → PARTIALLY_PAID" '201|"PARTIALLY_PAID"|"15.00"|"25.00"|1|"CASH"' \
+  "$(pay $REC $I3 '{"amount":15,"method":"CASH"}')|$(j .status)|$(j .paidAmount)|$(j .balance)|$(j '.payments | length')|$(j '.payments[0].method')"
+check "  who took it, when" true "$(j '.payments[0].receivedByName != null and .payments[0].paidAt != null')"
+check "  with a payment it can't be cancelled any more" '422|"HAS_PAYMENTS"' "$(as $ACC -X PATCH $I/$I3/cancel -H 'content-type: application/json' -d '{"reason":"Too late"}')|$(j .error.details.reason)"
+check "accountant takes the rest by card → PAID" '201|"PAID"|"40.00"|"0.00"|2|"POS 0451"' \
+  "$(pay $ACC $I3 '{"amount":25,"method":"CARD","reference":"  POS 0451 "}')|$(j .status)|$(j .paidAmount)|$(j .balance)|$(j '.payments | length')|$(j '.payments[1].reference')"
+check "paid → no more payments (409)" 409 "$(pay $ACC $I3 '{"amount":1,"method":"CASH"}')"
+check "  database agrees" "40.00|PAID|2" "$(bq "select paid_amount from invoices where id='$I3'")|$(bq "select status from invoices where id='$I3'")|$(bq "select count(*) from payments where invoice_id='$I3'")"
+# two cashiers pay 20 of a 25.00 invoice at the same time → only one fits
+as $ACC -X PATCH $I/$I4/issue >/dev/null
+curl -s -o $D/p1 -w '%{http_code}' -b "access_token=$ACC" -X POST $I/$I4/payments -H 'content-type: application/json' -d '{"amount":20,"method":"CASH"}' > $D/c1 &
+curl -s -o $D/p2 -w '%{http_code}' -b "access_token=$REC" -X POST $I/$I4/payments -H 'content-type: application/json' -d '{"amount":20,"method":"CARD"}' > $D/c2 &
+wait
+check "two payments at once: one taken, the other refused (row lock)" "201,422|20.00|1" \
+  "$(echo "$(cat $D/c1),$(cat $D/c2)" | tr ',' '\n' | sort | paste -sd,)|$(bq "select paid_amount from invoices where id='$I4'")|$(bq "select count(*) from payments where invoice_id='$I4'")"
+
+echo "Payment events, history, receipt (9.4)"
+check "outbox: payment.received ×2, invoice.paid ×1 for the paid invoice" '2|1' \
+  "$(bq "select count(*) from outbox_events where aggregate_id='$I3' and event_type='payment.received'")|$(bq "select count(*) from outbox_events where aggregate_id='$I3' and event_type='invoice.paid'")"
+P=$(bq "select payload->'payload' from outbox_events where aggregate_id='$I3' and event_type='invoice.paid'")
+check "  receipt payload: email, lines, both payments" '"kamal@mail.test"|1|2|"40.00"' \
+  "$(echo "$P" | jq .patientEmail)|$(echo "$P" | jq '.lines | length')|$(echo "$P" | jq '.payments | length')|$(echo "$P" | jq .total)"
+check "  history: 2 payments + paid, on the patient's timeline" "2|1|$P1" \
+  "$(wait_for 2 notification_db "select count(*) from action_history where entity_id='$I3' and summary_key='payment.received'")|$(wait_for 1 notification_db "select count(*) from action_history where entity_id='$I3' and summary_key='invoice.paid'")|$(hq "select distinct patient_id from action_history where entity_id='$I3' and summary_key='invoice.paid'")"
+check "  history text has no services" 0 "$(hq "select count(*) from action_history where entity_id='$I3' and summary ilike '%consult%'")"
+check "  the patient's receipt email is sent" "SENT" \
+  "$(wait_for SENT notification_db "select status from email_logs where template='payment-receipt' and recipient_email='kamal@mail.test' order by created_at desc limit 1")"
+
+echo "Revenue statistics (9.5)"
+redis_flush_rl
+S=$API/billing/stats
+check "doctor → 403" 403 "$(as $DOC $S)"
+check "receptionist → 403" 403 "$(as $REC $S)"
+check "accountant → 200" 200 "$(as $ACC $S)"
+check "admin: this month by default, 12 months, every day so far" "200|\"$(TZ=Asia/Baku date +%Y-%m)-01\"|\"$TODAY\"|12|$(( 10#$(TZ=Asia/Baku date +%d) ))" \
+  "$(as $ADM $S)|$(j .from)|$(j .to)|$(j '.monthly | length')|$(j '.daily | length')"
+check "  today's payments are in (cash 15 + card 25 + 20)" true \
+  "$(as $ADM "$S?from=$TODAY&to=$TODAY" >/dev/null; j '(.collected | tonumber) >= 60 and (.byMethod.CARD | tonumber) >= 25 and (.byMethod.CASH | tonumber) >= 15 and .paymentCount >= 3 and (.daily[0].amount | tonumber) >= 60')"
+check "  outstanding / drafts / overdue now" true "$(j '(.outstanding.count >= 1) and has("overdue") and (.drafts | has("amount"))')"
+check "  issued today includes the paid invoice; top services ranked by amount" true \
+  "$(j '(.issuedCount >= 2) and (.topServices | length >= 1) and ([.topServices[].amount | tonumber] == ([.topServices[].amount | tonumber] | sort | reverse))')"
+check "from after to → 400" 400 "$(as $ADM "$S?from=2026-12-01&to=2026-11-01")"
+check "more than a year → 400" 400 "$(as $ADM "$S?from=2024-01-01&to=2026-01-01")"
+check "bad date → 400" 400 "$(as $ADM "$S?from=2026-1-1")"
+check "the paid tab lists it" true "$(as $ACC "$I?status=PAID&limit=100" >/dev/null; j "[.items[].id] | index(\"$I3\") != null")"
 
 cleanup
 rm -rf $D

@@ -137,4 +137,52 @@ export const billingTemplates: HistoryTemplates<BillingEventType> = {
       },
     };
   },
+
+  // Amount and method — the history is not a ledger, the payments table is
+  'payment.received': (event) => {
+    const p = event.payload;
+    return {
+      entityType: 'INVOICE',
+      entityId: p.invoiceId,
+      patientId: p.patientId,
+      summary: `${actorName(event)} received ${p.amount} ${p.currency} (${p.method}) for invoice ${p.invoiceNumber} of ${p.patientName} (${p.patientMrn})`,
+      message: message('payment.received', {
+        actor: event.actor?.name ?? null,
+        amount: p.amount,
+        method: p.method,
+        number: p.invoiceNumber,
+        name: p.patientName,
+        mrn: p.patientMrn,
+      }),
+      metadata: {
+        invoiceNumber: p.invoiceNumber,
+        mrn: p.patientMrn,
+        amount: p.amount,
+        method: p.method,
+        balance: p.balance,
+      },
+    };
+  },
+
+  'invoice.paid': (event) => {
+    const p = event.payload;
+    return {
+      entityType: 'INVOICE',
+      entityId: p.invoiceId,
+      patientId: p.patientId,
+      summary: `Invoice ${p.invoiceNumber} of ${p.patientName} (${p.patientMrn}) is fully paid (${p.total} ${p.currency})`,
+      message: message('invoice.paid', {
+        actor: event.actor?.name ?? null,
+        number: p.invoiceNumber,
+        total: p.total,
+        name: p.patientName,
+        mrn: p.patientMrn,
+      }),
+      metadata: {
+        invoiceNumber: p.invoiceNumber,
+        mrn: p.patientMrn,
+        total: p.total,
+      },
+    };
+  },
 };

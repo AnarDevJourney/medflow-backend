@@ -7,6 +7,7 @@ import { KafkaConsumerModule, KafkaModule, OutboxModule } from '@medflow/kafka';
 import { envValidationSchema } from './config/env.validation';
 import { CatalogModule } from './modules/catalog/catalog.module';
 import { InvoicesModule } from './modules/invoices/invoices.module';
+import { StatsModule } from './modules/stats/stats.module';
 
 @Module({
   imports: [
@@ -21,6 +22,7 @@ import { InvoicesModule } from './modules/invoices/invoices.module';
     HealthModule,
     CatalogModule,
     InvoicesModule,
+    StatsModule,
   ],
 })
 export class AppModule {}

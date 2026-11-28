@@ -114,6 +114,37 @@ Həkim: {{doctorName}} ({{departmentName}})
 
 Zəhmət olmasa, 10 dəqiqə əvvəl gəlin. Gələ bilməyəcəksinizsə, qəbul şöbəsinə zəng edin.`,
   },
+
+  // invoice.paid — the patient's receipt (lines are pre-formatted text)
+  'payment-receipt': {
+    lang: 'az',
+    html: `<p>Hörmətli {{patientName}},</p>
+<p>{{invoiceNumber}} nömrəli hesab-faktura tam ödənildi. Təşəkkür edirik!</p>
+<table role="presentation" cellpadding="0" cellspacing="0" style="margin:16px 0;width:100%;border-collapse:collapse;font-size:14px">
+  {{#each lines}}
+  <tr>
+    <td style="padding:6px 0;border-bottom:1px solid #e4e7eb">{{this.description}}{{#if this.many}} × {{this.quantity}}{{/if}}</td>
+    <td style="padding:6px 0;border-bottom:1px solid #e4e7eb;text-align:right;white-space:nowrap">{{this.lineTotal}}</td>
+  </tr>
+  {{/each}}
+  {{#if discount}}
+  <tr><td style="padding:6px 0;color:#52606d">Endirim</td><td style="padding:6px 0;text-align:right;color:#52606d">−{{discount}}</td></tr>
+  {{/if}}
+  <tr><td style="padding:10px 0;font-weight:700;font-size:16px">Cəmi ödənildi</td><td style="padding:10px 0;text-align:right;font-weight:700;font-size:16px;white-space:nowrap">{{total}}</td></tr>
+</table>
+<p style="color:#52606d;font-size:13px">{{doctorName}} · {{departmentName}}<br>Ödəniş: {{formatDate paidAt}}{{#if methods}} · {{methods}}{{/if}}</p>
+<p>Bu məktub qəbz kimi saxlanıla bilər.</p>`,
+    text: `Hörmətli {{patientName}},
+
+{{invoiceNumber}} nömrəli hesab-faktura tam ödənildi. Təşəkkür edirik!
+
+{{#each lines}}{{this.description}}{{#if this.many}} × {{this.quantity}}{{/if}}: {{this.lineTotal}}
+{{/each}}{{#if discount}}Endirim: −{{discount}}
+{{/if}}Cəmi ödənildi: {{total}}
+
+{{doctorName}} · {{departmentName}}
+Ödəniş: {{formatDate paidAt}}{{#if methods}} · {{methods}}{{/if}}`,
+  },
 } as const;
 
 export type EmailTemplateName = keyof typeof EMAIL_TEMPLATES;

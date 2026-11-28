@@ -2,6 +2,7 @@ import { EntityManager, In } from 'typeorm';
 import { ServiceCatalogItem } from '../catalog/entities/service-catalog-item.entity';
 import { Invoice, InvoiceStatus } from './entities/invoice.entity';
 import { InvoiceItem } from './entities/invoice-item.entity';
+import { Payment } from './entities/payment.entity';
 
 const money = (v: string | number) => Number(v).toFixed(2);
 const clinicToday = () =>
@@ -20,6 +21,15 @@ export interface InvoiceItemResponse {
   quantity: number;
   unitPrice: string;
   lineTotal: string;
+}
+
+export interface PaymentResponse {
+  id: string;
+  amount: string;
+  method: string;
+  reference: string | null;
+  receivedByName: string;
+  paidAt: string;
 }
 
 export interface InvoiceResponse {
@@ -49,6 +59,8 @@ export interface InvoiceResponse {
   createdAt: string;
   updatedAt: string;
   items: InvoiceItemResponse[];
+  // oldest first
+  payments: PaymentResponse[];
 }
 
 // Invoices with their lines (in the order added) and local service names
@@ -60,6 +72,10 @@ export async function toInvoiceResponses(
   const items = await em.find(InvoiceItem, {
     where: { invoiceId: In(invoices.map((i) => i.id)) },
     order: { createdAt: 'ASC', id: 'ASC' },
+  });
+  const payments = await em.find(Payment, {
+    where: { invoiceId: In(invoices.map((i) => i.id)) },
+    order: { paidAt: 'ASC', id: 'ASC' },
   });
   const codes = [...new Set(items.map((i) => i.serviceCode))];
   const services = codes.length
@@ -112,5 +128,15 @@ export async function toInvoiceResponses(
           lineTotal: money(i.lineTotal),
         };
       }),
+    payments: payments
+      .filter((p) => p.invoiceId === inv.id)
+      .map((p) => ({
+        id: p.id,
+        amount: money(p.amount),
+        method: p.method,
+        reference: p.reference,
+        receivedByName: p.receivedByName,
+        paidAt: p.paidAt.toISOString(),
+      })),
   }));
 }

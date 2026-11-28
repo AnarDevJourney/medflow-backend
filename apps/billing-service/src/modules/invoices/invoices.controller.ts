@@ -19,7 +19,9 @@ import {
   InvoiceQueryDto,
   UpdateItemDto,
 } from './dto/invoice.dto';
+import { CreatePaymentDto } from './dto/payment.dto';
 import { InvoicesService } from './invoices.service';
+import { PaymentsService } from './payments.service';
 
 // DOC 8.7 — invoices. Reading: ADMIN, RECEPTIONIST, ACCOUNTANT
 // (invoices.read); changing a draft, issuing, cancelling: ACCOUNTANT
@@ -27,7 +29,21 @@ import { InvoicesService } from './invoices.service';
 @ApiTags('invoices')
 @Controller('invoices')
 export class InvoicesController {
-  constructor(private readonly invoices: InvoicesService) {}
+  constructor(
+    private readonly invoices: InvoicesService,
+    private readonly payments: PaymentsService,
+  ) {}
+
+  // Desk or accountant; at most the balance (DOC 6.6 step 6)
+  @Post(':id/payments')
+  @RequirePermission('payments.create')
+  pay(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: CreatePaymentDto,
+    @CurrentUser() actor: CurrentUserData,
+  ) {
+    return this.payments.create(id, dto, actor);
+  }
 
   @Get()
   @RequirePermission('invoices.read')
