@@ -4,6 +4,7 @@ import { ActionHistory } from '../entities/action-history.entity';
 import { appointmentTemplates } from './appointment.templates';
 import { authTemplates } from './auth.templates';
 import { configurationsTemplates } from './configurations.templates';
+import { fileTemplates } from './file.templates';
 import {
   HistoryEntry,
   HistoryEventType,
@@ -27,6 +28,7 @@ const TEMPLATES: HistoryTemplates<HistoryEventType> = {
   ...appointmentTemplates,
   ...recordTemplates,
   ...billingTemplates,
+  ...fileTemplates,
 };
 
 const SKIPPED: ReadonlySet<string> = new Set(NOT_IN_HISTORY);

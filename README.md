@@ -70,6 +70,7 @@ Their data volumes are separate (`medflow_*` vs `medflow-dev_*`).
 | Swagger links (dev) | http://localhost:3000/docs |
 | Kafka UI | http://localhost:8080 |
 | MinIO console | http://localhost:9001 (minioadmin / minioadmin) |
+| Storage proxy (Nginx → MinIO, presigned URLs only) | http://localhost:8090 |
 | Mailpit | http://localhost:8025 |
 | PostgreSQL | localhost:**5433** (medflow / secret) |
 
@@ -259,6 +260,42 @@ One `staff_members` row per auth user. staff-service builds it from `auth.events
 | `GET /staff/:userId` | `staff.read` | one profile |
 | `PATCH /staff/:userId` | `staff.update` | `departmentId` (active, or null), `title`, `specialization`, `licenseNumber`, `phone`, `hireDate` (YYYY-MM-DD), `bio`; null clears a field |
 
+## Files (file-service)
+
+Bytes never pass through our API. MinIO holds the objects (bucket `medflow-files`, **private**: file-service removes any bucket policy on startup), `file_db.files` holds the metadata, and the browser talks to MinIO only through presigned URLs and the Nginx storage proxy (`docker/nginx/storage.conf.template`, port 8090).
+
+```
+browser ── POST /files {category, ownerId, fileName, mimeType, sizeBytes} ──▶ file-service
+        ◀── PENDING file + presigned POST (exact key, Content-Type, size; 5 min) ──
+browser ── multipart form ──▶ Nginx :8090 ──▶ MinIO
+browser ── POST /files/:id/complete ──▶ file-service: object exists? size + Content-Type
+        ◀── AVAILABLE (file.uploaded)   + magic bytes match? (else FAILED, object removed)
+browser ── GET /files/:id/download-url ──▶ permission + AVAILABLE + not deleted
+        ◀── presigned GET (60 s; Content-Disposition / type are signed) ── Nginx ──▶ MinIO
+```
+
+- **Category decides everything**: `PATIENT_DOCUMENT` (owner = patient, needs `files.upload` + `files.patient_documents`), `LAB_RESULT` (owner = lab order, patient taken from record-service, needs `files.upload` + `files.lab_results`), `AVATAR` (own user id only, any signed-in user may view). PDF, JPEG, PNG, WEBP; 20 MB (avatars: images, 2 MB). The type is checked from the magic bytes after the upload, not only the extension or the declared type.
+- The owner must exist: patient-service `/internal/patients/:id/summary` (deactivated → `422 PATIENT_INACTIVE`), medical-record-service `/internal/lab-orders/:id` (cancelled → `422 LAB_ORDER_CANCELLED`); unreachable → `503`.
+- Object keys never contain the user's file name: `patients/<patientId>/documents/yyyy/mm/<fileId>.pdf`, `…/lab-results/…`, `avatars/<userId>/<fileId>.png`.
+- **Storage proxy**: only `POST /<bucket>` (the upload form) and `GET /<bucket>/<key>` with a signature; no listing, PUT, DELETE or console. CORS only for `FRONTEND_URL` — community MinIO has no per-bucket CORS, so Nginx enforces it (MinIO's `MINIO_API_CORS_ALLOW_ORIGIN` is set to the same origin as a second layer). A request with another `Origin` → 403.
+- Presigned URLs are signed for `MINIO_PUBLIC_URL` (the proxy) by a second MinIO client with a fixed region (signing makes no network call); Nginx keeps the `Host` header, so the signature stays valid.
+- Delete: a `PENDING` / `FAILED` upload of your own is dropped (row + object); an `AVAILABLE` file is soft-deleted by its uploader or `files.delete_any` (`file.deleted`). Jobs (BullMQ): `sweep-uploads` every 15 min removes abandoned uploads, `purge-deleted` at 04:00 removes objects of files deleted more than `FILE_PURGE_AFTER_DAYS` (30) ago — the row stays.
+- Events `file.uploaded` / `file.deleted` (aggregate `FILE`) carry category, type, size and the patient snapshot — never the file name or key. They reach the action history (patient timeline).
+
+| Route | Who | Notes |
+|---|---|---|
+| `POST /files` | by category | step 1: PENDING file + `upload {url, fields, expiresAt, maxBytes}` |
+| `POST /files/:id/complete` | the uploader | step 3; repeat on AVAILABLE = same answer; `409 UPLOAD_MISSING`, `422 TYPE_MISMATCH / SIZE_MISMATCH` |
+| `GET /files` | by category | `ownerType` + `ownerId` or `patientId`, `category`, `search`, pages, newest first; only categories you may read |
+| `GET /files/:id` | by category | metadata + `canDelete` |
+| `GET /files/:id/download-url` | by category | `disposition=inline|attachment` → `{url, expiresAt}` |
+| `GET /files/:id/content` | by category | 302 to a presigned URL (for `<img src>`) |
+| `PATCH /files/:id` | the uploader | `description` |
+| `DELETE /files/:id` | uploader / `files.delete_any` | cancel a pending upload or soft delete |
+| `GET /internal/files/:id`, `GET /internal/files?ownerType&ownerId` | internal | `usable` = AVAILABLE and not deleted |
+
+Test: `./scripts/test-files.sh` (89 checks: rules, permissions, the real form POST through the proxy, signature tampering, proxy lockdown, CORS, jobs, history).
+
 ## Build progress
 
 | Phase | Status |
@@ -275,8 +312,14 @@ One `staff_members` row per auth user. staff-service builds it from `auth.events
 | Permission-based access control (catalog, Redis cache, PermissionGuard, admin page) | ✅ |
 | 5.1 staff-service: departments | ✅ |
 | 5.2 staff-service: staff profiles | ✅ |
-| 5.3–5.5 staff-service: schedules, time off, internal API | next |
-| 6–12 patient, appointment, medical-record, billing, file, frontend, demo seed | — |
+| 5.3–5.5 staff-service: schedules, time off, internal API | ✅ |
+| 6 patient-service | ✅ |
+| 7 appointment-service | ✅ |
+| 8 medical-record-service (visits, vitals, diagnoses, prescriptions, lab) | ✅ |
+| 9 billing-service (price list, invoices, payments, revenue) | ✅ |
+| 10 file-service (presigned POST / GET, storage proxy) | ✅ |
+| 10b attach files where they are used (patient documents, lab PDFs, avatars) | next |
+| 12 demo seed + README | — |
 
 Profiles of users created before 5.2 came from re-publishing auth's outbox rows: truncate staff `processed_events`, then `UPDATE outbox_events SET published_at = NULL, attempts = 0 WHERE event_type IN ('user.invited','user.activated','user.updated','user.deactivated','user.reactivated')` in auth_db. The other consumers skip the repeats (unique event ids; sent emails are not sent again). Kafka alone could not do it: messages from before the volume fix are gone.
 

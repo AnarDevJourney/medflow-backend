@@ -197,9 +197,25 @@ services:
       <<: *common-env
       PORT: 3007
       DATABASE_URL: postgres://${POSTGRES_USER:-medflow}:${POSTGRES_PASSWORD:-secret}@postgres:5432/file_db
-      # TODO(phase 10): MINIO_ENDPOINT=minio, MINIO_PORT=9000,
-      #   MINIO_ACCESS_KEY/SECRET_KEY, MINIO_BUCKET=medflow-files;
-      #   depends_on minio (service_healthy)
+      # Owner checks: patient (documents), lab order (lab result files)
+      PATIENT_SERVICE_URL: http://patient-service:3003
+      RECORD_SERVICE_URL: http://medical-record-service:3005
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      # TODO(prod): a MinIO user limited to the bucket instead of root
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      MINIO_BUCKET: ${MINIO_BUCKET:-medflow-files}
+      # What the browser calls (storage proxy); presigned URLs are signed for it
+      MINIO_PUBLIC_URL: ${STORAGE_PUBLIC_URL:-http://localhost:8090}
+      FILE_UPLOAD_URL_TTL_SECONDS: 300
+      FILE_DOWNLOAD_URL_TTL_SECONDS: 60
+      FILE_PURGE_AFTER_DAYS: 30
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy } # outbox poller + cleanup jobs (BullMQ)
+      minio: { condition: service_healthy } # bucket checked on startup
+      kafka-init: { condition: service_completed_successfully } # publishes file.events
 
   notification-history-service:
     <<: *service

@@ -1,0 +1,100 @@
+# Storage proxy (phase 10): the ONLY way a browser reaches MinIO.
+# file-service hands out presigned URLs signed for this host; Nginx passes
+# them to MinIO unchanged (same Host header → the signature stays valid).
+#   POST /<bucket>          presigned POST upload (multipart form)
+#   GET  /<bucket>/<key>    presigned GET (download / preview)
+# Nothing else: no listing, no PUT/DELETE, no console, no unsigned reads.
+# ${FRONTEND_URL} and ${MINIO_BUCKET} are filled in by the nginx image's
+# envsubst at start (/etc/nginx/templates).
+
+# CORS: only our frontend. MinIO (community edition) has no per-bucket CORS,
+# so it is enforced here; MinIO's own MINIO_API_CORS_ALLOW_ORIGIN is set to
+# the same origin as a second layer.
+map $http_origin $storage_cors_origin {
+    default             "";
+    "${FRONTEND_URL}"   $http_origin;
+}
+
+# A request from another web page (Origin set, not ours) is refused.
+# No Origin (an <img>, an <iframe>, a download link, curl) is fine — it
+# still needs a valid signature.
+map $http_origin $storage_origin_ok {
+    default             0;
+    ""                  1;
+    "${FRONTEND_URL}"   1;
+}
+
+server {
+    listen 80;
+    server_name _;
+    server_tokens off;
+
+    # 20 MB files + the form fields; MinIO enforces the exact size from the
+    # signed policy anyway
+    client_max_body_size 21m;
+    # Stream uploads and downloads instead of buffering them in Nginx
+    proxy_request_buffering off;
+    proxy_buffering off;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+
+    # MinIO's CORS headers are replaced by ours
+    proxy_hide_header Access-Control-Allow-Origin;
+    proxy_hide_header Access-Control-Allow-Credentials;
+    proxy_hide_header Access-Control-Allow-Methods;
+    proxy_hide_header Access-Control-Allow-Headers;
+    proxy_hide_header Access-Control-Expose-Headers;
+    proxy_hide_header Vary;
+    # set below for every answer; MinIO's copy would duplicate it
+    proxy_hide_header X-Content-Type-Options;
+
+    add_header Access-Control-Allow-Origin $storage_cors_origin always;
+    add_header Access-Control-Allow-Methods "GET, HEAD, POST, OPTIONS" always;
+    add_header Access-Control-Allow-Headers "Content-Type, Range" always;
+    add_header Access-Control-Expose-Headers "ETag, Content-Length, Content-Disposition" always;
+    add_header Access-Control-Max-Age 600 always;
+    add_header Vary Origin always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+
+    if ($storage_origin_ok = 0) {
+        return 403;
+    }
+    # CORS preflight (an XHR upload with a progress listener sends one)
+    if ($request_method = OPTIONS) {
+        return 204;
+    }
+
+    location = /health {
+        access_log off;
+        default_type text/plain;
+        return 200 "ok\n";
+    }
+
+    # Upload: presigned POST form to the bucket
+    location = /${MINIO_BUCKET} {
+        limit_except POST {
+            deny all;
+        }
+        proxy_pass http://minio:9000;
+    }
+
+    # Download / preview: presigned GET only (HEAD comes with GET)
+    location /${MINIO_BUCKET}/ {
+        limit_except GET {
+            deny all;
+        }
+        if ($args !~ "X-Amz-Signature=") {
+            return 403;
+        }
+        proxy_pass http://minio:9000;
+    }
+
+    location / {
+        return 404;
+    }
+}
