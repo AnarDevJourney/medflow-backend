@@ -26,6 +26,12 @@ export class AuthConfigService {
       .replace(/\/+$/, '');
   }
 
+  get fileServiceUrl(): string {
+    return this.config
+      .getOrThrow<string>('FILE_SERVICE_URL')
+      .replace(/\/+$/, '');
+  }
+
   get internalApiKey(): string {
     return this.config.getOrThrow<string>('INTERNAL_API_KEY');
   }

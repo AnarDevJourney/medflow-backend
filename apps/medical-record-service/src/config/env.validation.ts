@@ -14,4 +14,6 @@ export const envValidationSchema = Joi.object({
   APPOINTMENT_SERVICE_URL: Joi.string().uri().required(),
   // Prescriptions: the patient's allergies (allergy check)
   PATIENT_SERVICE_URL: Joi.string().uri().required(),
+  // Lab results: the analyser report file must belong to the order
+  FILE_SERVICE_URL: Joi.string().uri().required(),
 });

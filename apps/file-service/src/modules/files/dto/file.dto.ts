@@ -41,7 +41,8 @@ export class CreateUploadDto {
 
   @ApiProperty({ enum: Object.keys(MIME_EXTENSIONS) })
   @IsIn(Object.keys(MIME_EXTENSIONS), {
-    message: 'mimeType must be a PDF, JPEG, PNG or WEBP',
+    message:
+      'mimeType must be PDF, JPEG, PNG, WEBP, HEIC, HEIF, TIFF, DOCX or XLSX',
   })
   mimeType: string;
 
@@ -53,7 +54,7 @@ export class CreateUploadDto {
   )
   @IsInt()
   @Min(1)
-  @Max(20 * 1024 * 1024)
+  @Max(100 * 1024 * 1024) // the category's own limit is checked by the service
   sizeBytes: number;
 
   @ApiPropertyOptional({ example: 'Referral letter from clinic X' })

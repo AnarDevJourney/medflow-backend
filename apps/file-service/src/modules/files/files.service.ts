@@ -29,8 +29,10 @@ import {
   cleanFileName,
   extensionOf,
   MIME_EXTENSIONS,
+  contentMatches,
   SNIFF_BYTES,
-  sniffMime,
+  sniffType,
+  ZIP_SCAN_BYTES,
 } from './file-rules';
 import { FileResponse, toFilePayload, toFileResponse } from './file.mapper';
 
@@ -222,10 +224,34 @@ export class FilesService {
       let failure: FailureReason | null = null;
       if (info.size !== row.sizeBytes) failure = 'SIZE_MISMATCH';
       else {
-        const head = await this.storage.readHead(row.objectKey, SNIFF_BYTES);
+        const head = await this.storage.readRange(
+          row.objectKey,
+          0,
+          SNIFF_BYTES,
+        );
+        const sniffed = sniffType(head);
+        // DOCX / XLSX: the file list sits in the central directory at the end
+        let zipBytes: Buffer | undefined;
+        if (sniffed === 'zip') {
+          const tailFrom = Math.max(0, info.size - ZIP_SCAN_BYTES);
+          zipBytes = Buffer.concat([
+            await this.storage.readRange(
+              row.objectKey,
+              tailFrom,
+              info.size - tailFrom,
+            ),
+            tailFrom > 0
+              ? await this.storage.readRange(
+                  row.objectKey,
+                  0,
+                  Math.min(ZIP_SCAN_BYTES, tailFrom),
+                )
+              : Buffer.alloc(0),
+          ]);
+        }
         if (
           info.contentType !== row.mimeType ||
-          sniffMime(head) !== row.mimeType
+          !contentMatches(row.mimeType, sniffed, zipBytes)
         ) {
           failure = 'TYPE_MISMATCH';
         }

@@ -97,6 +97,7 @@ services:
       JWT_REFRESH_TTL: 7d
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173} # invite / reset links
       STAFF_SERVICE_URL: http://staff-service:3002 # invite: department check
+      FILE_SERVICE_URL: http://file-service:3007 # avatarFileId: own uploaded photo
       # Demo admin — TODO(prod): real credentials or remove after first login
       SEED_ADMIN_EMAIL: ${SEED_ADMIN_EMAIL:-admin@medflow.az}
       SEED_ADMIN_PASSWORD: ${SEED_ADMIN_PASSWORD:-Admin12345}
@@ -167,6 +168,8 @@ services:
       APPOINTMENT_SERVICE_URL: http://appointment-service:3004
       # Prescriptions: the patient's allergies (allergy check)
       PATIENT_SERVICE_URL: http://patient-service:3003
+      # Lab results: the analyser report must be a file of the order
+      FILE_SERVICE_URL: http://file-service:3007
     depends_on:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy } # outbox poller (BullMQ)

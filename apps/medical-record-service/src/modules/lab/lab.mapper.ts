@@ -60,6 +60,8 @@ export interface LabOrderResponse {
   sampleCollectedAt: string | null;
   sampleCollectedByName: string | null;
   resultSummary: string | null;
+  // file-service id of the analyser report (PDF / image), if attached
+  resultFileId: string | null;
   isAbnormal: boolean | null;
   completedAt: string | null;
   completedByName: string | null;
@@ -124,6 +126,7 @@ export async function toLabOrderResponses(
       sampleCollectedAt: iso(o.sampleCollectedAt),
       sampleCollectedByName: o.sampleCollectedByName,
       resultSummary: o.resultSummary,
+      resultFileId: o.resultFileId,
       isAbnormal: o.isAbnormal,
       completedAt: iso(o.completedAt),
       completedByName: o.completedByName,

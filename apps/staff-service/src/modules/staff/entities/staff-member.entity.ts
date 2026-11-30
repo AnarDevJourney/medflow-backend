@@ -68,6 +68,10 @@ export class StaffMember {
   @Column({ type: 'text', nullable: true })
   bio: string | null;
 
+  // copy of auth's avatar (file-service id), from user.updated
+  @Column({ type: 'uuid', nullable: true })
+  avatarFileId: string | null;
+
   @Column({ type: 'boolean', default: true })
   isActive: boolean;
 

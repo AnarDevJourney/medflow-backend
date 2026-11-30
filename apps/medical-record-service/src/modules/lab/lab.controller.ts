@@ -19,6 +19,7 @@ import {
   CreateLabOrdersDto,
   LabQueueQueryDto,
   LabResultDto,
+  LabResultFileDto,
 } from './dto/lab-order.dto';
 import { LabOrdersService } from './lab-orders.service';
 import { LabTestsService } from './lab-tests.service';
@@ -80,6 +81,15 @@ export class LabController {
     @CurrentUser() actor: CurrentUserData,
   ) {
     return this.orders.result(id, dto, actor);
+  }
+
+  @Patch('lab-orders/:id/result-file')
+  @RequirePermission('lab.process')
+  resultFile(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Body() dto: LabResultFileDto,
+  ) {
+    return this.orders.resultFile(id, dto.resultFileId);
   }
 
   @Patch('lab-orders/:id/cancel')

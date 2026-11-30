@@ -12,6 +12,7 @@ import {
   notFound,
   toEncounterRef,
 } from '../encounters/encounter-access';
+import { FileClient } from '../../clients/file.client';
 import { EncounterDetailService } from '../encounters/encounter-detail.service';
 import { EncounterDetailResponse } from '../encounters/encounter.mapper';
 import {
@@ -90,6 +91,7 @@ export class LabOrdersService {
     private readonly dataSource: DataSource,
     private readonly outbox: OutboxService,
     private readonly detail: EncounterDetailService,
+    private readonly files: FileClient,
   ) {}
 
   async create(
@@ -235,6 +237,9 @@ export class LabOrdersService {
     dto: LabResultDto,
     actor: CurrentUserData,
   ): Promise<LabOrderResponse> {
+    // the report file is checked before the transaction (HTTP call)
+    if (dto.resultFileId)
+      await this.files.assertLabReport(dto.resultFileId, id);
     return this.dataSource.transaction(async (em) => {
       const order = await this.locked(em, id);
       if (order.status !== LabOrderStatus.SAMPLE_COLLECTED) {
@@ -298,6 +303,7 @@ export class LabOrdersService {
 
       order.status = LabOrderStatus.COMPLETED;
       order.resultSummary = dto.resultSummary ?? null;
+      order.resultFileId = dto.resultFileId ?? null;
       order.resultValue =
         params.length === 1 ? rows[0].value!.toFixed(params[0].decimals) : null;
       order.isAbnormal = dto.isAbnormal ?? rows.some((r) => r.flag !== null);
@@ -312,6 +318,25 @@ export class LabOrdersService {
         saved,
         actor,
       );
+      return this.one(em, saved);
+    });
+  }
+
+  // Attach, replace or remove the analyser report of a COMPLETED order (it
+  // often arrives after the values). The result itself stays as entered,
+  // so no event; the old file stays in file-service (the nurse may delete it).
+  async resultFile(
+    id: string,
+    fileId: string | null,
+  ): Promise<LabOrderResponse> {
+    if (fileId) await this.files.assertLabReport(fileId, id);
+    return this.dataSource.transaction(async (em) => {
+      const order = await this.locked(em, id);
+      if (order.status !== LabOrderStatus.COMPLETED) {
+        throw invalidStatus(order.status, 'attach a report to');
+      }
+      order.resultFileId = fileId;
+      const saved = await em.save(order);
       return this.one(em, saved);
     });
   }

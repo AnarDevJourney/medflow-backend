@@ -23,6 +23,7 @@ import { UpdateProfileDto, UpdateUserDto } from './dto/update-user.dto';
 import { User } from './entities/user.entity';
 import { UserStatus } from './entities/user-status.enum';
 import { InvitationsService } from './invitations.service';
+import { FileClient } from './file.client';
 import { StaffClient } from './staff.client';
 import {
   ProfileResponse,
@@ -45,6 +46,7 @@ export class UsersService {
     private readonly revocation: TokenRevocationService,
     private readonly outbox: OutboxService,
     private readonly staff: StaffClient,
+    private readonly files: FileClient,
   ) {}
 
   async list(query: ListUsersQueryDto): Promise<Paginated<UserResponse>> {
@@ -125,6 +127,10 @@ export class UsersService {
     }
 
     const changes = diff(user, dto);
+    // a new photo must be the user's own uploaded avatar (null removes it)
+    if (changes?.avatarFileId) {
+      await this.files.assertOwnAvatar(changes.avatarFileId, user.id);
+    }
     if (changes) {
       await this.dataSource.transaction((em) =>
         this.applyChanges(em, user, changes, actor),

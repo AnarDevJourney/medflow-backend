@@ -76,7 +76,12 @@ export class StaffSyncService {
 
   async onUpdated(p: UserUpdatedPayload, em: EntityManager): Promise<void> {
     const { userId, ...identity } = identityOf(p);
-    await this.updateExisting(userId, identity, em, 'user.updated');
+    await this.updateExisting(
+      userId,
+      { ...identity, avatarFileId: p.avatarFileId ?? null },
+      em,
+      'user.updated',
+    );
   }
 
   async onDeactivated(

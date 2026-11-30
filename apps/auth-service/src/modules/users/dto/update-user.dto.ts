@@ -32,8 +32,8 @@ export class UpdateProfileDto {
   @MaxLength(100)
   lastName?: string;
 
-  // null removes the avatar.
-  // TODO(phase 10): check with file-service that the file is the user's avatar
+  // null removes the avatar. A new id must be the user's own uploaded
+  // AVATAR file — checked with file-service (UsersService.updateProfile)
   @ApiPropertyOptional({ format: 'uuid', nullable: true })
   @ValidateIf((_, value) => value !== undefined && value !== null)
   @IsUUID()

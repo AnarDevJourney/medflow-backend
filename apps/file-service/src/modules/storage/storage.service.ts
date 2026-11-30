@@ -141,12 +141,18 @@ export class StorageService implements OnModuleInit {
     }
   }
 
-  async readHead(key: string, bytes: number): Promise<Buffer> {
+  // `length` bytes from `offset` (a range GET — never the whole object)
+  async readRange(
+    key: string,
+    offset: number,
+    length: number,
+  ): Promise<Buffer> {
+    if (length <= 0) return Buffer.alloc(0);
     const stream = await this.internal.getPartialObject(
       this.bucket,
       key,
-      0,
-      bytes,
+      offset,
+      length,
     );
     const chunks: Buffer[] = [];
     for await (const chunk of stream) chunks.push(chunk as Buffer);

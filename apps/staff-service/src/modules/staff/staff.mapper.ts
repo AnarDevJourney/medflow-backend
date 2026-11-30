@@ -22,6 +22,8 @@ export interface StaffResponse {
   phone: string | null;
   hireDate: string | null;
   bio: string | null;
+  // profile photo (file-service id; GET /files/:id/content shows it)
+  avatarFileId: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -50,6 +52,7 @@ export const toStaffResponse = (staff: StaffMember): StaffResponse => ({
   phone: staff.phone,
   hireDate: staff.hireDate,
   bio: staff.bio,
+  avatarFileId: staff.avatarFileId,
   createdAt: staff.createdAt.toISOString(),
   updatedAt: staff.updatedAt.toISOString(),
 });

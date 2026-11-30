@@ -66,6 +66,32 @@ raw=b''.join(b'\x00'+b'\x20\xa0\x90'*8 for _ in range(8))
 sys.stdout.buffer.write(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',8,8,8,2,0,0,0))+chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))" > $D/ok.png
 printf 'this is plain text pretending to be a pdf....\n' > $D/fake.pdf
 head -c 3000 /dev/urandom > $D/other.bin
+python3 - "$D" <<'PY'
+import sys, zipfile, os
+d = sys.argv[1]
+box = lambda brand: (24).to_bytes(4, 'big') + b'ftyp' + brand + b'\0\0\0\0' + b'mif1heic' + os.urandom(400)
+open(f'{d}/photo.heic', 'wb').write(box(b'heic'))
+open(f'{d}/photo.heif', 'wb').write(box(b'mif1'))
+open(f'{d}/scan.tiff', 'wb').write(b'II*\0' + os.urandom(500))
+def office(path, names):
+    with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED) as z:
+        z.writestr('[Content_Types].xml', '<Types/>')
+        for n in names: z.writestr(n, '<x/>')
+office(f'{d}/report.docx', ['word/document.xml'])
+office(f'{d}/table.xlsx', ['xl/workbook.xml'])
+office(f'{d}/macro.docx', ['word/document.xml', 'word/vbaProject.bin'])
+office(f'{d}/sheet-as.docx', ['xl/workbook.xml'])
+PY
+DOCX=application/vnd.openxmlformats-officedocument.wordprocessingml.document
+XLSX=application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+# full upload of one file as a patient document → "<create>|<post>|<complete>|<status or reason>"
+full() {
+  local c p m
+  c=$(create $REC "$(doc_body $PATIENT "$2" "$3" $(size $D/$1))")
+  p=$(post_form "$D/$1" "$3")
+  m=$(as $REC -X POST $F/$(jq -r '.data.file.id' $D/ticket)/complete)
+  echo "$c|$p|$m|$(jq -r '(.data.status // .error.details.reason)' $D/body)"
+}
 
 echo "Setup"
 redis_flush_rl
@@ -105,9 +131,11 @@ check "someone else's avatar → 403" 403 "$(create $REC "{\"category\":\"AVATAR
 echo "Upload — rules"
 check "type not allowed (text/plain) → 400 mimeType" '400|"mimeType"' "$(create $REC "$(doc_body $PATIENT a.txt text/plain 10)")|$(jq -c '.error.details[0].field' $D/body)"
 check "extension does not match type → 400 fileName" '400|"fileName"' "$(create $REC "$(doc_body $PATIENT scan.png application/pdf 10)")|$(jq -c '.error.details[0].field' $D/body)"
-check "over 20 MB → 400" 400 "$(create $REC "$(doc_body $PATIENT big.pdf application/pdf 20971521)")"
-check "avatar over 2 MB → 400 sizeBytes + maxBytes" '400|"sizeBytes"|2097152' \
-  "$(create $REC "{\"category\":\"AVATAR\",\"ownerId\":\"$REC_ID\",\"fileName\":\"me.png\",\"mimeType\":\"image/png\",\"sizeBytes\":3000000}")|$(jq -c '.error.details[0].field' $D/body)|$(jq -c '.error.details[0].maxBytes' $D/body)"
+check "over 100 MB → 400" 400 "$(create $REC "$(doc_body $PATIENT big.pdf application/pdf 104857601)")"
+check "  exactly 100 MB is accepted (PENDING)" 201 "$(create $REC "$(doc_body $PATIENT big.pdf application/pdf 104857600)")"
+as $REC -X DELETE $F/$(jq -r '.data.file.id' $D/ticket) >/dev/null
+check "avatar over 5 MB → 400 sizeBytes + maxBytes" '400|"sizeBytes"|5242880' \
+  "$(create $REC "{\"category\":\"AVATAR\",\"ownerId\":\"$REC_ID\",\"fileName\":\"me.png\",\"mimeType\":\"image/png\",\"sizeBytes\":6000000}")|$(jq -c '.error.details[0].field' $D/body)|$(jq -c '.error.details[0].maxBytes' $D/body)"
 check "avatar as PDF → 400" 400 "$(create $REC "{\"category\":\"AVATAR\",\"ownerId\":\"$REC_ID\",\"fileName\":\"me.pdf\",\"mimeType\":\"application/pdf\",\"sizeBytes\":100}")"
 check "size as a string → 400" 400 "$(create $REC "{\"category\":\"PATIENT_DOCUMENT\",\"ownerId\":\"$PATIENT\",\"fileName\":\"a.pdf\",\"mimeType\":\"application/pdf\",\"sizeBytes\":\"100\"}")"
 check "unknown patient → 404" 404 "$(create $REC "$(doc_body $(uuid) a.pdf application/pdf 10)")"
@@ -143,6 +171,30 @@ check "complete again → 200 (idempotent), one event" '200|1' \
 check "  event payload: patient snapshot, no file name / key" "\"$PATIENT\"|t|f|f" \
   "$(fq "select payload->'payload'->'patientId' from outbox_events where aggregate_id='$DOC1'")|$(fq "select payload->'payload' ? 'patientMrn' from outbox_events where aggregate_id='$DOC1'")|$(fq "select payload->'payload' ? 'originalName' from outbox_events where aggregate_id='$DOC1'")|$(fq "select payload::text like '%documents/%' from outbox_events where aggregate_id='$DOC1'")"
 
+echo "Upload — a big file through the proxy"
+{ printf '%%PDF-1.4\n'; head -c 99614720 /dev/zero; } > $D/big.pdf
+check "95 MB PDF: create → POST through Nginx → complete AVAILABLE" '201|204|200|"AVAILABLE"' \
+  "$(create $REC "$(doc_body $PATIENT big.pdf application/pdf $(size $D/big.pdf))")|$(post_form $D/big.pdf application/pdf)|$(as $REC -X POST $F/$(jq -r '.data.file.id' $D/ticket)/complete)|$(j '.status')"
+BIG=$(jq -r '.data.file.id' $D/ticket); as $REC -X DELETE $F/$BIG >/dev/null; rm -f $D/big.pdf
+
+echo "Upload — more types (HEIC/HEIF, TIFF, DOCX, XLSX)"
+redis_flush_rl
+check "HEIC photo → AVAILABLE" '201|204|200|AVAILABLE' "$(full photo.heic photo.heic image/heic)"
+check "HEIF photo → AVAILABLE" '201|204|200|AVAILABLE' "$(full photo.heif photo.heif image/heif)"
+check "HEIC sent as image/heif (phones mix the names) → AVAILABLE" '201|204|200|AVAILABLE' "$(full photo.heic photo.heic image/heif)"
+check "TIFF scan → AVAILABLE, key ends .tiff" '201|204|200|AVAILABLE|t' "$(full scan.tiff scan.tif image/tiff)|$(fq "select object_key like '%.tiff' from files where id='$(jq -r '.data.file.id' $D/ticket)'")"
+check "DOCX → AVAILABLE" '201|204|200|AVAILABLE' "$(full report.docx report.docx $DOCX)"
+check "XLSX → AVAILABLE" '201|204|200|AVAILABLE' "$(full table.xlsx table.xlsx $XLSX)"
+check "a spreadsheet declared as DOCX → 422 TYPE_MISMATCH" '201|204|422|TYPE_MISMATCH' "$(full sheet-as.docx sheet.docx $DOCX)"
+check "DOCX with macros (vbaProject.bin) → 422 TYPE_MISMATCH" '201|204|422|TYPE_MISMATCH' "$(full macro.docx macro.docx $DOCX)"
+check "a PNG named .heic → 422 TYPE_MISMATCH" '201|204|422|TYPE_MISMATCH' "$(cp $D/ok.png $D/fake.heic; full fake.heic fake.heic image/heic)"
+check "DOCX with a .xlsx name → 400 fileName" '400|"fileName"' "$(create $REC "$(doc_body $PATIENT r.xlsx $DOCX 100)")|$(jq -c '.error.details[0].field' $D/body)"
+check "avatar as HEIC → 400 (avatars: JPEG, PNG, WEBP)" 400 "$(create $REC "{\"category\":\"AVATAR\",\"ownerId\":\"$REC_ID\",\"fileName\":\"me.heic\",\"mimeType\":\"image/heic\",\"sizeBytes\":100}")"
+check "lab report as XLSX (nurse) → 201" 201 "$(create $NUR "{\"category\":\"LAB_RESULT\",\"ownerId\":\"$ORDER\",\"fileName\":\"panel.xlsx\",\"mimeType\":\"$XLSX\",\"sizeBytes\":100}")"
+as $NUR -X DELETE $F/$(jq -r '.data.file.id' $D/ticket) >/dev/null
+check "DOCX downloads as attachment with its own type" "$DOCX" \
+  "$(as $REC "$F?patientId=$PATIENT&search=report.docx" >/dev/null; as $REC $F/$(j '.items[0].id' | tr -d '"')/download-url >/dev/null; curl -s -D - -o /dev/null "$(jr '.url')" | grep -i '^content-type' | tr -d '\r' | cut -d' ' -f2)"
+
 echo "Upload — content check"
 check "fake PDF (text) → create 201" 201 "$(create $REC "$(doc_body $PATIENT 'lab.pdf' application/pdf $(size $D/fake.pdf))")"
 FAKE=$(jq -r '.data.file.id' $D/ticket); FAKEKEY=$(fq "select object_key from files where id='$FAKE'")
@@ -153,6 +205,7 @@ check "  row FAILED, object removed, no event" "FAILED|TYPE_MISMATCH|no|0" \
 check "  complete again → 409 INVALID_STATUS" 409 "$(as $REC -X POST $F/$FAKE/complete)"
 
 echo "Read"
+redis_flush_rl
 check "metadata → 200, canDelete for the uploader" '200|true' "$(as $REC $F/$DOC1)|$(j '.canDelete')"
 check "  doctor reads it, canDelete false" '200|false' "$(as $DOC $F/$DOC1)|$(j '.canDelete')"
 check "  accountant → 403" 403 "$(as $ACC $F/$DOC1)"
@@ -204,6 +257,7 @@ AV=$(jq -r '.data.file.id' $D/ticket)
 check "  an accountant sees avatars" 200 "$(as $ACC $F/$AV/download-url)"
 
 echo "Delete"
+redis_flush_rl
 check "cancel a pending upload → 204, row gone" '201|204|0' \
   "$(create $REC "$(doc_body $PATIENT 'x.pdf' application/pdf 100)")|$(as $REC -X DELETE $F/$(jq -r '.data.file.id' $D/ticket))|$(fq "select count(*) from files where id='$(jq -r '.data.file.id' $D/ticket)'")"
 check "someone else's pending upload → 404" 404 "$(create $REC "$(doc_body $PATIENT 'y.pdf' application/pdf 100)" >/dev/null; as $REC2 -X DELETE $F/$(jq -r '.data.file.id' $D/ticket))"
@@ -241,6 +295,42 @@ fq "update files set deleted_at = now() - interval '31 days' where id='$DOC1'" >
 check "purge: object of a file deleted > 30 days ago removed, row kept" "1|no|true" \
   "$(internal POST /internal/jobs/purge-deleted | cut -d' ' -f2- | jq -c '.data.purged')|$(mc_stat $KEY1)|$(fq "select purged_at is not null from files where id='$DOC1'" | sed 's/t/true/')"
 check "  recently deleted file keeps its object" yes "$(mc_stat $(fq "select object_key from files where id='$LAB1'"))"
+
+echo "Attached where used — lab report (record-service)"
+DONE=$(q record_db "select id from lab_orders where status = 'COMPLETED' and result_file_id is null order by completed_at desc limit 1")
+OTHER=$(q record_db "select id from lab_orders where status = 'COMPLETED' and id <> '$DONE' limit 1")
+create $NUR "{\"category\":\"LAB_RESULT\",\"ownerId\":\"$DONE\",\"fileName\":\"report.pdf\",\"mimeType\":\"application/pdf\",\"sizeBytes\":$(size $D/ok.pdf)}" >/dev/null
+REP=$(jq -r '.data.file.id' $D/ticket); post_form $D/ok.pdf application/pdf >/dev/null; as $NUR -X POST $F/$REP/complete >/dev/null
+check "attach the report to a completed order → 200, resultFileId" "200|\"$REP\"" \
+  "$(as $NUR -X PATCH $API/lab-orders/$DONE/result-file -H 'content-type: application/json' -d "{\"resultFileId\":\"$REP\"}")|$(j '.resultFileId')"
+check "  the order shows it to the doctor" "\"$REP\"" "$(as $DOC $API/lab-orders/$DONE >/dev/null; j '.resultFileId')"
+check "  a file of another order → 400 resultFileId" '400|"resultFileId"' \
+  "$(as $NUR -X PATCH $API/lab-orders/$OTHER/result-file -H 'content-type: application/json' -d "{\"resultFileId\":\"$REP\"}")|$(jq -c '.error.details[0].field' $D/body)"
+check "  a patient document as the report → 400" 400 "$(as $NUR -X PATCH $API/lab-orders/$DONE/result-file -H 'content-type: application/json' -d "{\"resultFileId\":\"$AV\"}")"
+check "  doctor cannot attach (lab.process) → 403" 403 "$(as $DOC -X PATCH $API/lab-orders/$DONE/result-file -H 'content-type: application/json' -d "{\"resultFileId\":\"$REP\"}")"
+check "  remove → null" '200|null' "$(as $NUR -X PATCH $API/lab-orders/$DONE/result-file -H 'content-type: application/json' -d '{"resultFileId":null}')|$(j '.resultFileId')"
+check "  a deleted file → 400" '204|400' "$(as $NUR -X DELETE $F/$REP)|$(as $NUR -X PATCH $API/lab-orders/$DONE/result-file -H 'content-type: application/json' -d "{\"resultFileId\":\"$REP\"}")"
+
+echo "Attached where used — profile photo (auth-service → staff-service)"
+redis_flush_rl
+NIGAR=$(q auth_db "select id from users where email='nigar.pashayeva@medflow.az'")
+OLD_AV=$(q auth_db "select coalesce(avatar_file_id::text,'') from users where id='$NIGAR'")
+NG=$(tok RECEPTIONIST $NIGAR)
+check "someone else's avatar file → 400 avatarFileId" '400|"avatarFileId"' \
+  "$(as $NG -X PATCH $API/auth/me -H 'content-type: application/json' -d "{\"avatarFileId\":\"$AV\"}")|$(jq -c '.error.details[0].field' $D/body)"
+create $NG "{\"category\":\"AVATAR\",\"ownerId\":\"$NIGAR\",\"fileName\":\"nigar.png\",\"mimeType\":\"image/png\",\"sizeBytes\":$(size $D/ok.png)}" >/dev/null
+NAV=$(jq -r '.data.file.id' $D/ticket)
+check "a pending (not uploaded) photo → 400" 400 "$(as $NG -X PATCH $API/auth/me -H 'content-type: application/json' -d "{\"avatarFileId\":\"$NAV\"}")"
+post_form $D/ok.png image/png >/dev/null; as $NG -X POST $F/$NAV/complete >/dev/null
+check "own uploaded photo → 200 avatarFileId" "200|\"$NAV\"" "$(as $NG -X PATCH $API/auth/me -H 'content-type: application/json' -d "{\"avatarFileId\":\"$NAV\"}")|$(j '.avatarFileId')"
+check "  staff profile gets the copy (user.updated)" "$NAV" "$(wait_for "$NAV" staff_db "select avatar_file_id from staff_members where user_id='$NIGAR'")"
+check "  GET /staff/:id shows it" "\"$NAV\"" "$(as $ADM $API/staff/$NIGAR >/dev/null; j '.avatarFileId')"
+check "remove the photo → null, staff copy cleared" "200|null|" \
+  "$(as $NG -X PATCH $API/auth/me -H 'content-type: application/json' -d '{"avatarFileId":null}')|$(j '.avatarFileId')|$(wait_for "" staff_db "select coalesce(avatar_file_id::text,'') from staff_members where user_id='$NIGAR'")"
+NAVKEY=$(fq "select object_key from files where id='$NAV'")
+$DC exec -T minio sh -c "mc alias set l http://localhost:9000 \"\$MINIO_ROOT_USER\" \"\$MINIO_ROOT_PASSWORD\" >/dev/null; mc rm -q l/medflow-files/$NAVKEY >/dev/null 2>&1"
+fq "delete from outbox_events where aggregate_id='$NAV'" >/dev/null; fq "delete from files where id='$NAV'" >/dev/null
+[ -n "$OLD_AV" ] && q auth_db "update users set avatar_file_id='$OLD_AV' where id='$NIGAR'" >/dev/null
 
 echo "Cleanup"
 cleanup

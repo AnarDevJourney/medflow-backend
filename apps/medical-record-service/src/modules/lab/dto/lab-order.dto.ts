@@ -16,6 +16,7 @@ import {
   MaxLength,
   Min,
   ValidateNested,
+  ValidateIf,
 } from 'class-validator';
 import { LabPriority } from '../entities/lab-order.entity';
 
@@ -103,6 +104,21 @@ export class LabResultDto {
   @Transform(rawBoolean)
   @IsBoolean()
   isAbnormal?: boolean;
+
+  // The analyser report (PDF / image) uploaded to file-service for this order
+  @ApiPropertyOptional({ format: 'uuid' })
+  @IsOptional()
+  @IsUUID()
+  resultFileId?: string;
+}
+
+// PATCH /lab-orders/:id/result-file — attach / replace / remove the report
+// of a completed order (the analyser PDF often comes later)
+export class LabResultFileDto {
+  @ApiPropertyOptional({ format: 'uuid', nullable: true })
+  @ValidateIf((_, v) => v !== null)
+  @IsUUID()
+  resultFileId: string | null;
 }
 
 // GET /lab-orders/queue

@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import { FileClient } from '../../clients/file.client';
 import { EncountersModule } from '../encounters/encounters.module';
 import { LabOrder } from './entities/lab-order.entity';
 import { LabResultValue } from './entities/lab-result-value.entity';
@@ -21,6 +22,6 @@ import { LabTestsService } from './lab-tests.service';
     EncountersModule,
   ],
   controllers: [LabController, InternalLabOrdersController],
-  providers: [LabOrdersService, LabTestsService],
+  providers: [LabOrdersService, LabTestsService, FileClient],
 })
 export class LabModule {}

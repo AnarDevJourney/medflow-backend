@@ -43,7 +43,7 @@ export class FileRecord {
   @Column({ type: 'varchar', length: 100 })
   mimeType: string;
 
-  // bigint comes back as a string from pg; ≤ 20 MB fits a JS number
+  // bigint comes back as a string from pg; ≤ 100 MB fits a JS number
   @Column({
     type: 'bigint',
     transformer: { to: (v: number) => v, from: (v: string) => Number(v) },
