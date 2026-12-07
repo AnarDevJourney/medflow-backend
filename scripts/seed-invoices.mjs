@@ -17,7 +17,7 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
-const SEED_ID = '5eed0000-0000-4000-8000-0000000d3a05'; // seed-records marker
+const SEED_ID = '5eed0000-0000-4000-8000-0000000d3a05'; // fallback cashier id
 const DAY = 86_400_000;
 
 const psql = (db, sql) =>
@@ -35,20 +35,19 @@ const money = (c) => (c / 100).toFixed(2);
 const clinicDay = (d) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Baku' }).format(d);
 const iso = (ms) => new Date(ms).toISOString();
 
-// ── demo visits ────────────────────────────────────────────────────────────
-const apptIds = rows('appointment_db', `SELECT id FROM appointments WHERE created_by = '${SEED_ID}'`).map((r) => r.id);
-if (apptIds.length === 0) throw new Error('No demo visits — run scripts/seed-records.mjs first');
-const list = apptIds.map(q).join(',');
+// ── closed visits without an invoice ──────────────────────────────────────
+const invoiced = new Set(rows('billing_db', `SELECT encounter_id FROM invoices`).map((r) => r.encounter_id));
 const visits = rows(
   'record_db',
   `SELECT id, appointment_id, patient_id, patient_name, patient_mrn, patient_email, doctor_name,
           department_name, department_code, appointment_type, closed_at
-   FROM encounters WHERE appointment_id IN (${list}) AND status = 'CLOSED' ORDER BY closed_at`,
-);
+   FROM encounters WHERE status = 'CLOSED' ORDER BY closed_at`,
+).filter((v) => !invoiced.has(v.id));
+if (visits.length === 0) throw new Error('No closed visits without an invoice — run scripts/seed-records.mjs first');
 const labs = rows(
   'record_db',
   `SELECT encounter_id, test_code FROM lab_orders
-   WHERE encounter_id IN (SELECT id FROM encounters WHERE appointment_id IN (${list}))
+   WHERE encounter_id IN (SELECT id FROM encounters WHERE status = 'CLOSED')
      AND status <> 'CANCELLED' ORDER BY created_at`,
 );
 const catalog = new Map(
@@ -60,16 +59,6 @@ const staff = rows(
    WHERE role IN ('ACCOUNTANT', 'RECEPTIONIST') AND status <> 'DEACTIVATED' ORDER BY user_id LIMIT 6`,
 );
 const cashiers = staff.length ? staff : [{ id: SEED_ID, name: 'Kassa' }];
-
-// ── replace the previous run ───────────────────────────────────────────────
-const encIds = visits.map((v) => q(v.id)).join(',');
-if (encIds) {
-  psql(
-    'billing_db',
-    `DELETE FROM payments WHERE invoice_id IN (SELECT id FROM invoices WHERE encounter_id IN (${encIds}));
-     DELETE FROM invoices WHERE encounter_id IN (${encIds});`,
-  );
-}
 
 // ── build ──────────────────────────────────────────────────────────────────
 const prefix = { FOLLOW_UP: 'FOLLOWUP', CHECK_UP: 'CHECKUP' };
@@ -91,20 +80,22 @@ for (const v of visits) {
   const discount = hash01(`${key}|disc`) < 0.125 ? Math.round(subtotal * 0.1) : 0;
   const total = subtotal - discount;
 
-  // its life by age
+  // its life by age — most patients pay at the desk soon after the visit
+  const r = hash01(`${key}|s`);
   let status;
-  if (age > 45) status = 'PAID';
-  else if (age > 25) status = hash01(`${key}|s`) < 0.75 ? 'PAID' : 'PARTIALLY_PAID';
-  else if (age > 12) status = hash01(`${key}|s`) < 0.8 ? 'ISSUED' : 'PARTIALLY_PAID';
-  else status = hash01(`${key}|s`) < 0.5 ? 'DRAFT' : 'ISSUED';
+  if (age > 25) status = r < 0.9 ? 'PAID' : 'PARTIALLY_PAID';
+  else if (age > 12) status = r < 0.6 ? 'PAID' : r < 0.75 ? 'PARTIALLY_PAID' : 'ISSUED';
+  else if (age > 2) status = r < 0.45 ? 'PAID' : r < 0.55 ? 'PARTIALLY_PAID' : r < 0.95 ? 'ISSUED' : 'DRAFT';
+  else status = r < 0.6 ? 'DRAFT' : r < 0.85 ? 'ISSUED' : 'PAID';
 
-  const issued = status === 'DRAFT' ? null : closed + Math.round((1 + hash01(`${key}|i`) * 40) * 3_600_000);
+  let issued = status === 'DRAFT' ? null : closed + Math.round((0.2 + hash01(`${key}|i`) * (age > 2 ? 30 : 3)) * 3_600_000);
+  if (issued && issued > now - 600_000) issued = Math.max(closed + 60_000, now - 600_000);
   const due = issued ? clinicDay(new Date(issued + 14 * DAY)) : null;
   const payments = [];
   if (status === 'PAID' || status === 'PARTIALLY_PAID') {
     const split = status === 'PARTIALLY_PAID' || hash01(`${key}|split`) < 0.25;
     const first = split ? Math.round(total * (status === 'PAID' ? 0.5 : 0.4)) : total;
-    const firstAt = issued + Math.round((0.1 + hash01(`${key}|p1`) * 3) * DAY);
+    const firstAt = Math.min(now - 300_000, issued + Math.round((0.02 + hash01(`${key}|p1`) * (age > 12 ? 3 : 0.5)) * DAY));
     payments.push({ amount: first, at: firstAt, method: pick(`${key}|m1`, ['CASH', 'CASH', 'CARD', 'CARD', 'BANK_TRANSFER']) });
     if (status === 'PAID' && split) {
       payments.push({
@@ -150,6 +141,6 @@ for (const v of visits) {
 }
 psql('billing_db', `BEGIN;\n${sql.join('\n')}\nCOMMIT;`);
 console.log(
-  `Done: ${visits.length} demo visits billed — paid ${counts.PAID}, partly paid ${counts.PARTIALLY_PAID}, ` +
+  `Done: ${visits.length} closed visits billed — paid ${counts.PAID}, partly paid ${counts.PARTIALLY_PAID}, ` +
     `issued ${counts.ISSUED} (${counts.overdue} overdue), drafts ${counts.DRAFT}; ${counts.payments} payments`,
 );

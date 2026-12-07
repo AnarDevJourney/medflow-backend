@@ -15,7 +15,10 @@ import { readFileSync } from 'node:fs';
 import jwt from 'jsonwebtoken';
 
 const API = 'http://localhost:3000/api/v1';
-const ADMIN = { email: 'admin@medflow.az', password: 'Admin12345' };
+const PASSWORD = readFileSync('.env', 'utf8').match(/^SEED_ADMIN_PASSWORD=(.+)$/m)?.[1]?.trim() ?? 'Admin12345';
+const ADMIN = { email: 'admin@medflow.az', password: PASSWORD };
+// Patients are registered at the front desk (falls back to the admin)
+const DESK = { email: 'nigar.pashayeva@medflow.az', password: PASSWORD };
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 const sh = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8' }).trim();
@@ -107,7 +110,7 @@ function buildPatient(i) {
   const root = pick(SURNAMES);
   const lastName = gender === 'FEMALE' ? `${root}a` : root;
   // Ages 0–88, weighted to adults
-  const age = chance(0.15) ? Math.floor(rand() * 18) : chance(0.2) ? 65 + Math.floor(rand() * 24) : 18 + Math.floor(rand() * 47);
+  const age = chance(0.22) ? Math.floor(rand() * 18) : chance(0.2) ? 65 + Math.floor(rand() * 24) : 18 + Math.floor(rand() * 47);
   const year = new Date().getFullYear() - age - 1;
   const dateOfBirth = `${year}-${pad(1 + Math.floor(rand() * 12))}-${pad(1 + Math.floor(rand() * 28))}`;
   const prefix = pick(['50', '51', '55', '70', '77', '99']);
@@ -137,13 +140,15 @@ flushRateLimit();
 const login = await call('POST', '/auth/login', { body: ADMIN });
 if (login.status !== 200) throw new Error(`Admin login failed (${login.status}) — is the stack running?`);
 const adminCookie = login.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ');
+const deskLogin = await call('POST', '/auth/login', { body: DESK });
+const deskCookie = deskLogin.status === 200 ? deskLogin.headers.getSetCookie().map((c) => c.split(';')[0]).join('; ') : adminCookie;
 
 // An active doctor and nurse write the clinical summary
 const secret = readFileSync('.env', 'utf8').match(/^JWT_ACCESS_SECRET=(.+)$/m)?.[1]?.trim();
 const clinician = (role) => {
-  const row = psql('auth_db', `select id, first_name, last_name, email from users where role='${role}' and status='ACTIVE' and first_name || last_name !~* 'test' order by created_at limit 1`);
-  if (!row) return null;
-  const [id, first, last, email] = row.split('|');
+  const all = psql('auth_db', `select id, first_name, last_name, email from users where role='${role}' and status='ACTIVE' and first_name || last_name !~* 'test' order by email`).split('\n').filter(Boolean);
+  if (all.length === 0) return null;
+  const [id, first, last, email] = all[Math.floor(Math.random() * all.length)].split('|');
   const token = jwt.sign(
     { sub: id, role, name: `${first} ${last}`, email, jti: randomUUID(), iatMs: Date.now() },
     secret,
@@ -157,7 +162,7 @@ const doctor = clinician('DOCTOR');
 if (!doctor) throw new Error('No active doctor account to write clinical data');
 const nurse = clinician('NURSE') ?? doctor;
 
-const TOTAL = 50;
+const TOTAL = 80;
 let created = 0, skipped = 0, allergies = 0, conditions = 0;
 const seeded = [];
 const people = Array.from({ length: TOTAL }, (_, i) => {
@@ -179,7 +184,7 @@ for (let i = 0; i < TOTAL; i++) {
       continue;
     }
   }
-  const res = await call('POST', '/patients', { cookie: adminCookie, body: p });
+  const res = await call('POST', '/patients', { cookie: deskCookie, body: p });
   if (res.status === 409) { skipped++; continue; }
   if (res.status !== 201) throw new Error(`Patient ${i}: ${res.status} ${JSON.stringify(res.error)}`);
   created++;
