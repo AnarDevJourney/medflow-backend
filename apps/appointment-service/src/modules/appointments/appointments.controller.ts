@@ -9,7 +9,11 @@ import {
   Query,
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { CurrentUser, RequirePermission } from '@medflow/common';
+import {
+  CurrentUser,
+  RequirePermission,
+  StatsRangeQueryDto,
+} from '@medflow/common';
 import type { CurrentUserData } from '@medflow/common';
 import { AppointmentStatsService } from './appointment-stats.service';
 import { AppointmentsService } from './appointments.service';
@@ -56,6 +60,12 @@ export class AppointmentsController {
   @RequirePermission('appointments.stats')
   statsOverview(@Query() query: StatsQueryDto) {
     return this.statsService.overview(query);
+  }
+
+  @Get('stats/insights')
+  @RequirePermission('appointments.stats')
+  statsInsights(@Query() query: StatsRangeQueryDto) {
+    return this.statsService.insights(query);
   }
 
   @Get('stats/doctor')

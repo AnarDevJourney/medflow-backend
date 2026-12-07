@@ -1,6 +1,12 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { DataSource } from 'typeorm';
-import { AppException, ErrorCode } from '@medflow/common';
+import {
+  AppException,
+  ErrorCode,
+  percent,
+  resolveStatsRange,
+  type StatsRangeQueryDto,
+} from '@medflow/common';
 import { addDays, clinicInstant, clinicToday } from './clinic-time';
 import { StatsQueryDto } from './dto/stats-query.dto';
 import { AppointmentStatus } from './entities/appointment.entity';
@@ -47,6 +53,51 @@ export interface OverviewStats {
   }[];
   doctors: { doctorId: string; name: string; count: number }[]; // top 5
 }
+
+// GET /appointments/stats/insights — the dashboard's deeper appointment
+// charts for a period (default the last 30 days)
+export interface AppointmentInsights {
+  from: string;
+  to: string;
+  // this period vs the same-length period before (cancelled counted apart)
+  current: PeriodTotals;
+  previous: PeriodTotals;
+  // ISO weekday 1–7 × clinic hour 0–23, visits that kept their slot
+  heatmap: { weekday: number; hour: number; count: number }[];
+  byType: { CONSULTATION: number; FOLLOW_UP: number; CHECK_UP: number };
+  // visits whose time is already over: booked → came → seen → done
+  funnel: {
+    booked: number;
+    checkedIn: number;
+    started: number;
+    completed: number;
+  };
+  // days between booking and the visit
+  leadTime: { bucket: LeadBucket; count: number }[];
+  avgWaitMinutes: number | null; // check-in → doctor started
+  avgVisitMinutes: number | null; // started → completed
+  // cancelled less than 24 h before the visit vs earlier
+  cancellations: { late: number; early: number };
+}
+
+interface PeriodTotals {
+  total: number; // not cancelled
+  completed: number;
+  noShow: number;
+  cancelled: number;
+  noShowRate: number | null;
+  cancelRate: number | null;
+}
+
+export const LEAD_BUCKETS = [
+  '0',
+  '1-2',
+  '3-7',
+  '8-14',
+  '15-30',
+  '31+',
+] as const;
+type LeadBucket = (typeof LEAD_BUCKETS)[number];
 
 export interface DoctorStats {
   today: number;
@@ -197,6 +248,112 @@ export class AppointmentStatsService {
         date,
         count: perDay.get(date) ?? 0,
       })),
+    };
+  }
+
+  async insights(query: StatsRangeQueryDto): Promise<AppointmentInsights> {
+    const range = resolveStatsRange(query);
+    const cur = [range.start, range.end];
+    const where = 'starts_at >= $1 AND starts_at < $2';
+    const q = <T>(sql: string, params: unknown[] = cur) =>
+      this.dataSource.query<T[]>(sql, params);
+    const totalsSql = `SELECT count(*) FILTER (WHERE status <> 'CANCELLED')::int AS total,
+         count(*) FILTER (WHERE status = 'COMPLETED')::int AS completed,
+         count(*) FILTER (WHERE status = 'NO_SHOW')::int AS no_show,
+         count(*) FILTER (WHERE status = 'CANCELLED')::int AS cancelled
+       FROM appointments WHERE ${where}`;
+    type TotalsRow = {
+      total: number;
+      completed: number;
+      no_show: number;
+      cancelled: number;
+    };
+
+    const [[now], [before], heat, types, [funnel], lead, [times], [cancels]] =
+      await Promise.all([
+        q<TotalsRow>(totalsSql),
+        q<TotalsRow>(totalsSql, [range.previousStart, range.previousEnd]),
+        q<{ weekday: number; hour: number; n: number }>(
+          `SELECT extract(isodow FROM starts_at AT TIME ZONE '${TZ}')::int AS weekday,
+                  extract(hour FROM starts_at AT TIME ZONE '${TZ}')::int AS hour,
+                  count(*)::int AS n
+             FROM appointments WHERE ${where} AND status <> 'CANCELLED'
+            GROUP BY 1, 2`,
+        ),
+        q<{ type: string; n: number }>(
+          `SELECT type, count(*)::int AS n FROM appointments
+            WHERE ${where} AND status <> 'CANCELLED' GROUP BY type`,
+        ),
+        q<{
+          booked: number;
+          checked_in: number;
+          started: number;
+          completed: number;
+        }>(
+          `SELECT count(*)::int AS booked,
+                  count(checked_in_at)::int AS checked_in,
+                  count(started_at)::int AS started,
+                  count(*) FILTER (WHERE status = 'COMPLETED')::int AS completed
+             FROM appointments WHERE ${where} AND starts_at < now()`,
+        ),
+        q<{ bucket: LeadBucket; n: number }>(
+          `SELECT CASE WHEN d < 1 THEN '0' WHEN d <= 2 THEN '1-2' WHEN d <= 7 THEN '3-7'
+                       WHEN d <= 14 THEN '8-14' WHEN d <= 30 THEN '15-30' ELSE '31+' END AS bucket,
+                  count(*)::int AS n
+             FROM (SELECT (starts_at AT TIME ZONE '${TZ}')::date - (created_at AT TIME ZONE '${TZ}')::date AS d
+                     FROM appointments WHERE ${where}) t
+            GROUP BY 1`,
+        ),
+        q<{ wait: number | null; visit: number | null }>(
+          `SELECT round(avg(extract(epoch FROM started_at - checked_in_at) / 60)
+                    FILTER (WHERE started_at > checked_in_at))::int AS wait,
+                  round(avg(extract(epoch FROM completed_at - started_at) / 60)
+                    FILTER (WHERE completed_at > started_at))::int AS visit
+             FROM appointments WHERE ${where}`,
+        ),
+        q<{ late: number; early: number }>(
+          `SELECT count(*) FILTER (WHERE cancelled_at > starts_at - interval '24 hours')::int AS late,
+                  count(*) FILTER (WHERE cancelled_at <= starts_at - interval '24 hours')::int AS early
+             FROM appointments WHERE ${where} AND status = 'CANCELLED'`,
+        ),
+      ]);
+
+    const totals = (r: TotalsRow): PeriodTotals => ({
+      total: r.total,
+      completed: r.completed,
+      noShow: r.no_show,
+      cancelled: r.cancelled,
+      noShowRate: noShowRate(r.completed, r.no_show),
+      cancelRate: percent(r.cancelled, r.total + r.cancelled),
+    });
+    const byType = { CONSULTATION: 0, FOLLOW_UP: 0, CHECK_UP: 0 };
+    for (const t of types) byType[t.type as keyof typeof byType] = t.n;
+    const leadOf = new Map(lead.map((l) => [l.bucket, l.n]));
+
+    return {
+      from: range.from,
+      to: range.to,
+      current: totals(now),
+      previous: totals(before),
+      heatmap: heat.map((h) => ({
+        weekday: h.weekday,
+        hour: h.hour,
+        count: h.n,
+      })),
+      byType,
+      funnel: {
+        booked: funnel.booked,
+        checkedIn: funnel.checked_in,
+        started: funnel.started,
+        completed: funnel.completed,
+      },
+      leadTime: LEAD_BUCKETS.map((bucket) => ({
+        bucket,
+        count: leadOf.get(bucket) ?? 0,
+      })),
+      avgWaitMinutes: times.wait,
+      avgVisitMinutes: times.visit,
+      cancellations: { late: cancels.late, early: cancels.early },
     };
   }
 }

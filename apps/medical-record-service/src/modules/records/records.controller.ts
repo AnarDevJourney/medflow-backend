@@ -1,6 +1,7 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { RequirePermission } from '@medflow/common';
+import { RequirePermission, StatsRangeQueryDto } from '@medflow/common';
+import { ClinicalStatsService } from './clinical-stats.service';
 import { LabStatsQueryDto, TopDiagnosesQueryDto } from './dto/records.dto';
 import { RecordsService } from './records.service';
 
@@ -9,7 +10,10 @@ import { RecordsService } from './records.service';
 @ApiTags('records')
 @Controller('records')
 export class RecordsController {
-  constructor(private readonly records: RecordsService) {}
+  constructor(
+    private readonly records: RecordsService,
+    private readonly clinicalStats: ClinicalStatsService,
+  ) {}
 
   @Get('patients/:patientId/timeline')
   @RequirePermission('records.read')
@@ -47,6 +51,13 @@ export class RecordsController {
   @RequirePermission('records.stats')
   topDiagnoses(@Query() query: TopDiagnosesQueryDto) {
     return this.records.topDiagnoses(query.from, query.to);
+  }
+
+  // Dashboard: visits, diagnoses by chapter, medicines, lab, vitals
+  @Get('stats/clinical')
+  @RequirePermission('records.stats')
+  clinical(@Query() query: StatsRangeQueryDto) {
+    return this.clinicalStats.clinical(query);
   }
 
   @Get('stats/lab')

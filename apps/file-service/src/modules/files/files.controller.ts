@@ -13,7 +13,12 @@ import {
 } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
 import type { Response } from 'express';
-import { Authenticated, CurrentUser } from '@medflow/common';
+import {
+  Authenticated,
+  CurrentUser,
+  RequirePermission,
+  StatsRangeQueryDto,
+} from '@medflow/common';
 import type { CurrentUserData } from '@medflow/common';
 import {
   CreateUploadDto,
@@ -21,6 +26,7 @@ import {
   FileQueryDto,
   UpdateFileDto,
 } from './dto/file.dto';
+import { FileStatsService } from './file-stats.service';
 import { FilesService } from './files.service';
 
 // DOC 8.8 with presigned POST uploads (user's design, phase 10). Every
@@ -31,7 +37,10 @@ import { FilesService } from './files.service';
 @ApiTags('files')
 @Controller('files')
 export class FilesController {
-  constructor(private readonly files: FilesService) {}
+  constructor(
+    private readonly files: FilesService,
+    private readonly statsService: FileStatsService,
+  ) {}
 
   // Step 1: metadata → PENDING file + presigned POST
   @Post()
@@ -55,6 +64,13 @@ export class FilesController {
   @Authenticated()
   list(@Query() query: FileQueryDto, @CurrentUser() actor: CurrentUserData) {
     return this.files.list(query, actor);
+  }
+
+  // Dashboard: storage by category / type, uploads per day (before :id)
+  @Get('stats')
+  @RequirePermission('files.stats')
+  stats(@Query() query: StatsRangeQueryDto) {
+    return this.statsService.stats(query);
   }
 
   @Get(':id')

@@ -1,6 +1,7 @@
 import { Controller, Get, Param, ParseUUIDPipe, Query } from '@nestjs/common';
 import { ApiTags } from '@nestjs/swagger';
-import { RequirePermission } from '@medflow/common';
+import { RequirePermission, StatsRangeQueryDto } from '@medflow/common';
+import { HistoryStatsService } from './history-stats.service';
 import { EntityHistoryParamsDto } from './dto/history-params.dto';
 import {
   HistoryRangeQueryDto,
@@ -13,12 +14,22 @@ import { HistoryService } from './history.service';
 @ApiTags('history')
 @Controller('history')
 export class HistoryController {
-  constructor(private readonly history: HistoryService) {}
+  constructor(
+    private readonly history: HistoryService,
+    private readonly statsService: HistoryStatsService,
+  ) {}
 
   @Get()
   @RequirePermission('history.read')
   list(@Query() query: ListHistoryQueryDto) {
     return this.history.list(query);
+  }
+
+  // Dashboard: activity calendar, sources, emails, notifications
+  @Get('stats')
+  @RequirePermission('history.stats')
+  stats(@Query() query: StatsRangeQueryDto) {
+    return this.statsService.stats(query);
   }
 
   @Get('entity/:entityType/:entityId')

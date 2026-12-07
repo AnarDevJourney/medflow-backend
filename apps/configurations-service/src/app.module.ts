@@ -12,6 +12,7 @@ import { Topics } from '@medflow/contracts';
 import { DatabaseModule } from '@medflow/database';
 import { KafkaModule, OutboxModule } from '@medflow/kafka';
 import { envValidationSchema } from './config/env.validation';
+import { DashboardSettingsModule } from './modules/dashboard-settings/dashboard-settings.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { SidebarSettingsModule } from './modules/sidebar-settings/sidebar-settings.module';
 import { ThemeSettingsModule } from './modules/theme-settings/theme-settings.module';
@@ -39,6 +40,7 @@ import { ThemeSettingsModule } from './modules/theme-settings/theme-settings.mod
       getUserId: (req: Request) => req.headers[HEADERS.USER_ID] as string,
     }),
     ThemeSettingsModule,
+    DashboardSettingsModule,
   ],
 })
 export class AppModule {}

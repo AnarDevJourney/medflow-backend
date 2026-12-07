@@ -30,3 +30,4 @@ export * from './permissions/read-permissions-header';
 export * from './pipes/validation.pipe';
 export * from './redis/redis.constants';
 export * from './redis/redis.module';
+export * from './stats/stats-range';

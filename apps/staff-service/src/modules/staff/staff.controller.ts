@@ -15,6 +15,7 @@ import {
   ListStaffQueryDto,
 } from './dto/list-staff-query.dto';
 import { UpdateOwnStaffDto, UpdateStaffDto } from './dto/update-staff.dto';
+import { StaffStatsService } from './staff-stats.service';
 import { StaffService } from './staff.service';
 
 // DOC 8.3. GET /staff/me is our addition (the profile page). The static
@@ -22,7 +23,10 @@ import { StaffService } from './staff.service';
 @ApiTags('staff')
 @Controller('staff')
 export class StaffController {
-  constructor(private readonly staff: StaffService) {}
+  constructor(
+    private readonly staff: StaffService,
+    private readonly statsService: StaffStatsService,
+  ) {}
 
   @Get()
   @RequirePermission('staff.read')
@@ -37,6 +41,13 @@ export class StaffController {
   @RequirePermission('staff.read')
   doctors(@Query() query: ListDoctorsQueryDto) {
     return this.staff.doctors(query);
+  }
+
+  // Dashboard: team composition, hires, time off, doctor hours
+  @Get('stats')
+  @RequirePermission('staff.stats')
+  stats() {
+    return this.statsService.stats();
   }
 
   @Get('me')

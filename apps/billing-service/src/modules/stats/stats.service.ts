@@ -30,6 +30,23 @@ export interface RevenueStats {
     count: number;
     amount: string;
   }[];
+  // Dashboard additions
+  // invoices created in the period by their status now
+  invoiceStatus: Record<
+    'DRAFT' | 'ISSUED' | 'PARTIALLY_PAID' | 'PAID' | 'CANCELLED',
+    number
+  >;
+  // money taken in the period, by the invoice's department
+  byDepartment: { name: string; amount: string; count: number }[];
+  // what is still owed now, by days past the due date
+  aging: {
+    bucket: '0' | '1-30' | '31-60' | '61-90' | '90+';
+    amount: string;
+    count: number;
+  }[];
+  discounts: { amount: string; count: number }; // issued in the period
+  avgDaysToPay: number | null; // issue → paid in full, paid in the period
+  averageInvoice: string; // issued in the period
 }
 
 const TZ = 'Asia/Baku';
@@ -154,6 +171,61 @@ export class StatsService {
         ),
       ]);
 
+    const [statusRows, departments, aging, [extra]] = await Promise.all([
+      q<{ status: string; n: number }>(
+        `SELECT status::text, count(*)::int AS n FROM invoices
+          WHERE created_at >= $1 AND created_at < $2 GROUP BY 1`,
+        range,
+      ),
+      q<{ name: string | null; amount: string; n: number }>(
+        `SELECT v.department_name AS name, sum(p.amount)::text AS amount, count(*)::int AS n
+           FROM payments p JOIN invoices v ON v.id = p.invoice_id
+          WHERE p.paid_at >= $1 AND p.paid_at < $2
+          GROUP BY 1 ORDER BY sum(p.amount) DESC`,
+        range,
+      ),
+      q<{ bucket: string; amount: string; n: number }>(
+        `SELECT CASE WHEN due_date IS NULL OR due_date >= $1::date THEN '0'
+                     WHEN $1::date - due_date <= 30 THEN '1-30'
+                     WHEN $1::date - due_date <= 60 THEN '31-60'
+                     WHEN $1::date - due_date <= 90 THEN '61-90'
+                     ELSE '90+' END AS bucket,
+                sum(total - paid_amount)::text AS amount, count(*)::int AS n
+           FROM invoices WHERE status IN ('ISSUED','PARTIALLY_PAID') GROUP BY 1`,
+        [today],
+      ),
+      q<{
+        discount: string;
+        discounted: number;
+        days: string | null;
+        average: string | null;
+      }>(
+        `SELECT coalesce(sum(discount_amount) FILTER (WHERE issued_at >= $1 AND issued_at < $2
+                                                       AND status <> 'CANCELLED'), 0)::text AS discount,
+                count(*) FILTER (WHERE discount_amount > 0 AND issued_at >= $1 AND issued_at < $2
+                                   AND status <> 'CANCELLED')::int AS discounted,
+                (SELECT round(avg(extract(epoch FROM last_paid - issued_at) / 86400)::numeric, 1)::text
+                   FROM (SELECT v.issued_at, max(p.paid_at) AS last_paid
+                           FROM invoices v JOIN payments p ON p.invoice_id = v.id
+                          WHERE v.status = 'PAID' GROUP BY v.id, v.issued_at) t
+                  WHERE last_paid >= $1 AND last_paid < $2) AS days,
+                avg(total) FILTER (WHERE issued_at >= $1 AND issued_at < $2
+                                     AND status <> 'CANCELLED')::text AS average
+           FROM invoices`,
+        range,
+      ),
+    ]);
+    const invoiceStatus = {
+      DRAFT: 0,
+      ISSUED: 0,
+      PARTIALLY_PAID: 0,
+      PAID: 0,
+      CANCELLED: 0,
+    };
+    for (const r of statusRows)
+      invoiceStatus[r.status as keyof typeof invoiceStatus] = r.n;
+    const agingOf = new Map(aging.map((a) => [a.bucket, a]));
+
     const byMethod = { CASH: '0.00', CARD: '0.00', BANK_TRANSFER: '0.00' };
     for (const m of methods)
       byMethod[m.method as keyof typeof byMethod] = money(m.amount);
@@ -195,6 +267,22 @@ export class StatsService {
         count: t.count,
         amount: money(t.amount),
       })),
+      invoiceStatus,
+      byDepartment: departments.map((d) => ({
+        name: d.name ?? '—',
+        amount: money(d.amount),
+        count: d.n,
+      })),
+      aging: (['0', '1-30', '31-60', '61-90', '90+'] as const).map(
+        (bucket) => ({
+          bucket,
+          amount: money(agingOf.get(bucket)?.amount ?? 0),
+          count: agingOf.get(bucket)?.n ?? 0,
+        }),
+      ),
+      discounts: { amount: money(extra.discount), count: extra.discounted },
+      avgDaysToPay: extra.days === null ? null : Number(extra.days),
+      averageInvoice: money(extra.average),
     };
   }
 }

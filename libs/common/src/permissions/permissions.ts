@@ -55,6 +55,7 @@ export const PERMISSIONS = {
   'schedules.read': { group: 'staff', defaultRoles: [ADMIN, RECEPTIONIST] },
   'schedules.read_own': { group: 'staff', defaultRoles: [DOCTOR] },
   'schedules.manage': { group: 'staff', defaultRoles: [ADMIN] },
+  'staff.stats': { group: 'staff', defaultRoles: [ADMIN] },
 
   // patient-service
   'patients.read': { group: 'patients', defaultRoles: ALL },
@@ -139,6 +140,7 @@ export const PERMISSIONS = {
   },
   'files.lab_results': { group: 'files', defaultRoles: [DOCTOR, NURSE] },
   'files.delete_any': { group: 'files', defaultRoles: [ADMIN] },
+  'files.stats': { group: 'files', defaultRoles: [ADMIN] },
 
   // notification-history-service
   'history.read': { group: 'history', defaultRoles: [ADMIN] },
@@ -152,6 +154,7 @@ export const PERMISSIONS = {
   },
   'history.user_read': { group: 'history', defaultRoles: [ADMIN] },
   'emails.read': { group: 'history', defaultRoles: [ADMIN] },
+  'history.stats': { group: 'history', defaultRoles: [ADMIN] },
 } as const satisfies Record<string, PermissionDefinition>;
 
 export type Permission = keyof typeof PERMISSIONS;
