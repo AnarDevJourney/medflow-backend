@@ -43,6 +43,7 @@ wait_for() {
 }
 add() { as $1 -X POST $C -H 'content-type: application/json' -d "$2"; }
 upd() { as $1 -X PATCH "$C/$2" -H 'content-type: application/json' -d "$3"; }
+ADMIN_PASSWORD=$(sed -n 's/^SEED_ADMIN_PASSWORD=//p' .env 2>/dev/null | tr -d '[:space:]'); ADMIN_PASSWORD=${ADMIN_PASSWORD:-Admin12345}
 TAG=$(tr -dc 'A-Z' </dev/urandom | head -c 5)
 cleanup() {
   bq "delete from payments where invoice_id in (select id from invoices where patient_name like '% Zt%')" >/dev/null
@@ -134,7 +135,7 @@ check "the seeded CBC price was not touched" "$PRICE0" "$(bq "select price from 
 
 echo "Invoices from visits (9.2)"
 redis_flush_rl
-code -c $D/admin -X POST $API/auth/login -H 'content-type: application/json' -d '{"email":"admin@medflow.az","password":"Admin12345"}' >/dev/null
+code -c $D/admin -X POST $API/auth/login -H 'content-type: application/json' -d "{\"email\":\"admin@medflow.az\",\"password\":\"$ADMIN_PASSWORD\"}" >/dev/null
 DOC_ID=$(uuid); DOCT=$(tok DOCTOR $DOC_ID)
 SUR="Zt$(tr -dc 'a-z' </dev/urandom | head -c 6)bl"
 CARD=$(q staff_db "select id from departments where code='CARD'"); NEURO=$(q staff_db "select id from departments where code='NEURO'")
@@ -328,6 +329,22 @@ curl -s -o $D/p2 -w '%{http_code}' -b "access_token=$REC" -X POST $I/$I4/payment
 wait
 check "two payments at once: one taken, the other refused (row lock)" "201,422|20.00|1" \
   "$(echo "$(cat $D/c1),$(cat $D/c2)" | tr ',' '\n' | sort | paste -sd,)|$(bq "select paid_amount from invoices where id='$I4'")|$(bq "select count(*) from payments where invoice_id='$I4'")"
+
+echo "Split payments (part card, part cash)"
+redis_flush_rl
+check "split: the same method twice → 400" 400 "$(pay $REC $I4 '{"parts":[{"amount":1,"method":"CASH"},{"amount":1,"method":"CASH"}]}')"
+check "split: parts together with amount → 400" 400 "$(pay $REC $I4 '{"amount":1,"method":"CASH","parts":[{"amount":1,"method":"CARD"}]}')"
+check "split: no parts → 400" 400 "$(pay $REC $I4 '{"parts":[]}')"
+check "split: a part of 0 → 400" 400 "$(pay $REC $I4 '{"parts":[{"amount":0,"method":"CASH"},{"amount":1,"method":"CARD"}]}')"
+check "split: more than 3 parts → 400" 400 "$(pay $REC $I4 '{"parts":[{"amount":1,"method":"CASH"},{"amount":1,"method":"CARD"},{"amount":1,"method":"BANK_TRANSFER"},{"amount":1,"method":"CASH"}]}')"
+check "split: the sum above the balance → 422, nothing saved" '422|"AMOUNT_EXCEEDS_BALANCE"|"5.00"|1' \
+  "$(pay $REC $I4 '{"parts":[{"amount":3,"method":"CASH"},{"amount":2.01,"method":"CARD"}]}')|$(j .error.details.reason)|$(j .error.details.balance)|$(bq "select count(*) from payments where invoice_id='$I4'")"
+check "split: 3 cash + 2 card in one call → PAID, two rows" '201|"PAID"|"25.00"|"0.00"|3' \
+  "$(pay $REC $I4 '{"parts":[{"amount":3,"method":"CASH"},{"amount":2,"method":"CARD","reference":" POS 9001 "}]}')|$(j .status)|$(j .paidAmount)|$(j .balance)|$(j '.payments | length')"
+check "  database: cash 3.00 + card 2.00 (POS 9001)" "3.00|2.00|POS 9001" \
+  "$(bq "select amount from payments where invoice_id='$I4' and method='CASH' and amount=3")|$(bq "select amount from payments where invoice_id='$I4' and method='CARD' and amount=2")|$(bq "select reference from payments where invoice_id='$I4' and method='CARD' and amount=2")"
+check "  outbox: payment.received per part (running balance 5 → 2 → 0), invoice.paid once with all 3 payments" '3|1|3|5.00,2.00,0.00' \
+  "$(bq "select count(*) from outbox_events where aggregate_id='$I4' and event_type='payment.received'")|$(bq "select count(*) from outbox_events where aggregate_id='$I4' and event_type='invoice.paid'")|$(bq "select jsonb_array_length(payload->'payload'->'payments') from outbox_events where aggregate_id='$I4' and event_type='invoice.paid'")|$(bq "select string_agg(payload->'payload'->>'balance', ',' order by (payload->'payload'->>'balance')::numeric desc) from outbox_events where aggregate_id='$I4' and event_type='payment.received'")"
 
 echo "Payment events, history, receipt (9.4)"
 check "outbox: payment.received ×2, invoice.paid ×1 for the paid invoice" '2|1' \

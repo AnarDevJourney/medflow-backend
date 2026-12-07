@@ -5,7 +5,7 @@ import type { CurrentUserData } from '@medflow/common';
 import { BillingEvents } from '@medflow/contracts';
 import type { InvoicePayload } from '@medflow/contracts';
 import { OutboxService } from '@medflow/kafka';
-import { CreatePaymentDto } from './dto/payment.dto';
+import { CreatePaymentDto, PaymentPartDto } from './dto/payment.dto';
 import { InvoiceItem } from './entities/invoice-item.entity';
 import { Invoice, InvoiceStatus } from './entities/invoice.entity';
 import { Payment } from './entities/payment.entity';
@@ -18,6 +18,9 @@ const money = (c: number) => (c / 100).toFixed(2);
 // (SELECT … FOR UPDATE) while the amount is checked and paid_amount
 // updated: two cashiers paying the same invoice at once queue up and the
 // second sees the first one's payment. More than the balance is refused.
+// A split payment (part card, part cash) is one call: every part is its
+// own payments row (reports by method stay right), all or none are saved,
+// and their sum is checked against the balance.
 @Injectable()
 export class PaymentsService {
   constructor(
@@ -30,6 +33,7 @@ export class PaymentsService {
     dto: CreatePaymentDto,
     actor: CurrentUserData,
   ): Promise<InvoiceResponse> {
+    const parts = this.parts(dto);
     return this.dataSource.transaction(async (em) => {
       const invoice = await em.findOne(Invoice, {
         where: { id: invoiceId },
@@ -56,7 +60,7 @@ export class PaymentsService {
         );
       }
       const balance = cents(invoice.total) - cents(invoice.paidAmount);
-      const amount = cents(dto.amount);
+      const amount = parts.reduce((sum, p) => sum + cents(p.amount), 0);
       if (amount > balance) {
         throw new AppException(
           HttpStatus.UNPROCESSABLE_ENTITY,
@@ -64,22 +68,25 @@ export class PaymentsService {
           `At most ${money(balance)} ${invoice.currency} is still owed`,
           {
             reason: 'AMOUNT_EXCEEDS_BALANCE',
-            field: 'amount',
+            field: dto.parts ? 'parts' : 'amount',
             balance: money(balance),
           },
         );
       }
-      const payment = await em.save(
-        em.create(Payment, {
-          invoiceId: invoice.id,
-          amount: money(amount),
-          method: dto.method,
-          reference: dto.reference ?? null,
-          receivedBy: actor.id,
-          receivedByName: actor.name,
-        }),
+      const payments = await em.save(
+        parts.map((p) =>
+          em.create(Payment, {
+            invoiceId: invoice.id,
+            amount: money(cents(p.amount)),
+            method: p.method,
+            reference: p.reference ?? null,
+            receivedBy: actor.id,
+            receivedByName: actor.name,
+          }),
+        ),
       );
-      const paid = cents(invoice.paidAmount) + amount;
+      const before = cents(invoice.paidAmount);
+      const paid = before + amount;
       invoice.paidAmount = money(paid);
       invoice.status =
         paid === cents(invoice.total)
@@ -105,26 +112,58 @@ export class PaymentsService {
         dueDate: saved.dueDate,
         cancelReason: null,
       };
-      await this.outbox.add(em, {
-        eventType: BillingEvents.PAYMENT_RECEIVED,
-        aggregateType: 'INVOICE',
-        aggregateId: saved.id,
-        actor,
-        payload: {
-          ...base,
-          paymentId: payment.id,
-          amount: money(amount),
-          method: payment.method,
-          paidAmount: money(paid),
-          balance: money(cents(saved.total) - paid),
-        },
-      });
+      // one payment.received per part; paidAmount / balance after that part
+      let running = before;
+      for (const payment of payments) {
+        running += cents(payment.amount);
+        await this.outbox.add(em, {
+          eventType: BillingEvents.PAYMENT_RECEIVED,
+          aggregateType: 'INVOICE',
+          aggregateId: saved.id,
+          actor,
+          payload: {
+            ...base,
+            paymentId: payment.id,
+            amount: payment.amount,
+            method: payment.method,
+            paidAmount: money(running),
+            balance: money(cents(saved.total) - running),
+          },
+        });
+      }
       if (saved.status === InvoiceStatus.PAID) {
         await this.paidEvent(em, saved, base, items, actor);
       }
       const [response] = await toInvoiceResponses(em, [saved]);
       return response;
     });
+  }
+
+  // { amount, method } or { parts }: never both
+  private parts(dto: CreatePaymentDto): PaymentPartDto[] {
+    if (!dto.parts) {
+      return [
+        { amount: dto.amount!, method: dto.method!, reference: dto.reference },
+      ];
+    }
+    if (
+      dto.amount !== undefined ||
+      dto.method !== undefined ||
+      dto.reference !== undefined
+    ) {
+      throw new AppException(
+        HttpStatus.BAD_REQUEST,
+        ErrorCode.VALIDATION_ERROR,
+        'Validation failed',
+        [
+          {
+            field: 'parts',
+            errors: ['send either amount/method/reference or parts, not both'],
+          },
+        ],
+      );
+    }
+    return dto.parts;
   }
 
   // The receipt: what was billed and every payment
