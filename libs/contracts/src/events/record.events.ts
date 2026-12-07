@@ -13,6 +13,8 @@ export const RecordEvents = {
   VITALS_RECORDED: 'vitals.recorded',
   DIAGNOSIS_ADDED: 'diagnosis.added',
   DIAGNOSIS_REMOVED: 'diagnosis.removed',
+  BODY_FINDING_RECORDED: 'body_finding.recorded',
+  BODY_FINDING_REMOVED: 'body_finding.removed',
   PRESCRIPTION_CREATED: 'prescription.created',
   PRESCRIPTION_CANCELLED: 'prescription.cancelled',
   LAB_ORDER_CREATED: 'lab_order.created',
@@ -68,6 +70,12 @@ export interface VitalsRecordedPayload extends EncounterRefPayload {
 export interface DiagnosisPayload extends EncounterRefPayload {
   diagnosisId: string;
   primary: boolean;
+}
+
+// A mark was put on / taken off the body map of an open visit (3D phase).
+// Never the region, side, type, severity or note — only that it happened.
+export interface BodyFindingPayload extends EncounterRefPayload {
+  findingId: string;
 }
 
 // A prescription was written / cancelled in an open visit. How many
@@ -129,6 +137,8 @@ export interface RecordEventPayloads {
   [RecordEvents.VITALS_RECORDED]: VitalsRecordedPayload;
   [RecordEvents.DIAGNOSIS_ADDED]: DiagnosisPayload;
   [RecordEvents.DIAGNOSIS_REMOVED]: DiagnosisPayload;
+  [RecordEvents.BODY_FINDING_RECORDED]: BodyFindingPayload;
+  [RecordEvents.BODY_FINDING_REMOVED]: BodyFindingPayload;
   [RecordEvents.PRESCRIPTION_CREATED]: PrescriptionPayload;
   [RecordEvents.PRESCRIPTION_CANCELLED]: PrescriptionPayload;
   [RecordEvents.LAB_ORDER_CREATED]: LabOrderPayload;

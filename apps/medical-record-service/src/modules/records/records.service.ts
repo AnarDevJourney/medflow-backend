@@ -2,12 +2,33 @@ import { HttpStatus, Injectable } from '@nestjs/common';
 import { DataSource, In, Not } from 'typeorm';
 import { AppException, ErrorCode } from '@medflow/common';
 import {
+  BodyFindingResponse,
+  toBodyFindingResponse,
   toVitalsResponse,
   VitalsResponse,
 } from '../encounters/encounter.mapper';
+import { BodyFinding } from '../encounters/entities/body-finding.entity';
+import { Encounter } from '../encounters/entities/encounter.entity';
 import { VitalSigns } from '../encounters/entities/vital-signs.entity';
 import { LabOrder, LabOrderStatus } from '../lab/entities/lab-order.entity';
 import { LabOrderResponse, toLabOrderResponses } from '../lab/lab.mapper';
+
+// The body map over all visits (3D phase): marks grouped by region and
+// side, so "the same place in 3 visits" is one group with visitCount 3
+export interface BodyMapGroup {
+  region: string;
+  side: string;
+  visitCount: number;
+  firstSeenAt: string;
+  lastSeenAt: string;
+  // newest first
+  findings: (BodyFindingResponse & {
+    encounterId: string;
+    encounterStartedAt: string;
+    doctorName: string;
+    departmentName: string;
+  })[];
+}
 
 // One visit of the patient's medical history
 export interface TimelineEntry {
@@ -165,6 +186,64 @@ export class RecordsService {
       labOrderCount: r.lab_count,
       abnormalLabCount: r.abnormal_count,
     }));
+  }
+
+  // Every mark on the body map, grouped by region + side; places seen in
+  // most visits first, then the most recent
+  async bodyMap(patientId: string): Promise<BodyMapGroup[]> {
+    const findings = await this.dataSource.manager.find(BodyFinding, {
+      where: { patientId },
+      order: { createdAt: 'DESC', id: 'DESC' },
+      take: 1000,
+    });
+    if (findings.length === 0) return [];
+    const encounters = await this.dataSource.manager.find(Encounter, {
+      select: ['id', 'startedAt', 'doctorName', 'departmentName'],
+      where: { id: In([...new Set(findings.map((f) => f.encounterId))]) },
+    });
+    const visit = new Map(encounters.map((e) => [e.id, e]));
+    const groups = new Map<string, BodyMapGroup & { visits: Set<string> }>();
+    for (const f of findings) {
+      const e = visit.get(f.encounterId)!;
+      const key = `${f.region}:${f.side}`;
+      const startedAt = e.startedAt.toISOString();
+      let group = groups.get(key);
+      if (!group) {
+        group = {
+          region: f.region,
+          side: f.side,
+          visitCount: 0,
+          firstSeenAt: startedAt,
+          lastSeenAt: startedAt,
+          findings: [],
+          visits: new Set(),
+        };
+        groups.set(key, group);
+      }
+      group.visits.add(f.encounterId);
+      if (startedAt < group.firstSeenAt) group.firstSeenAt = startedAt;
+      if (startedAt > group.lastSeenAt) group.lastSeenAt = startedAt;
+      group.findings.push({
+        ...toBodyFindingResponse(f),
+        encounterId: e.id,
+        encounterStartedAt: startedAt,
+        doctorName: e.doctorName,
+        departmentName: e.departmentName,
+      });
+    }
+    return [...groups.values()]
+      .map(({ visits, ...group }) => ({
+        ...group,
+        visitCount: visits.size,
+        findings: group.findings.sort((a, b) =>
+          b.encounterStartedAt.localeCompare(a.encounterStartedAt),
+        ),
+      }))
+      .sort(
+        (a, b) =>
+          b.visitCount - a.visitCount ||
+          b.lastSeenAt.localeCompare(a.lastSeenAt),
+      );
   }
 
   // Every set of measurements, oldest first (trend charts)

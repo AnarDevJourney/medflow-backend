@@ -3,11 +3,13 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { AppointmentClient } from '../../clients/appointment.client';
 import { PatientClient } from '../../clients/patient.client';
 import { MedicationsModule } from '../medications/medications.module';
+import { BodyFindingsService } from './body-findings.service';
 import { ClinicalController } from './clinical.controller';
 import { DiagnosesService } from './diagnoses.service';
 import { EncounterDetailService } from './encounter-detail.service';
 import { EncountersController } from './encounters.controller';
 import { EncountersService } from './encounters.service';
+import { BodyFinding } from './entities/body-finding.entity';
 import { Diagnosis } from './entities/diagnosis.entity';
 import { Encounter } from './entities/encounter.entity';
 import { PrescriptionItem } from './entities/prescription-item.entity';
@@ -24,6 +26,7 @@ import { VitalsService } from './vitals.service';
       Diagnosis,
       Prescription,
       PrescriptionItem,
+      BodyFinding,
     ]),
     MedicationsModule,
   ],
@@ -34,6 +37,7 @@ import { VitalsService } from './vitals.service';
     VitalsService,
     DiagnosesService,
     PrescriptionsService,
+    BodyFindingsService,
     AppointmentClient,
     PatientClient,
   ],

@@ -1,5 +1,6 @@
 import type { AppointmentTypeName, EncounterPayload } from '@medflow/contracts';
 import type { LabOrderResponse } from '../lab/lab.mapper';
+import { BodyFinding } from './entities/body-finding.entity';
 import { Diagnosis } from './entities/diagnosis.entity';
 import { Encounter } from './entities/encounter.entity';
 import { PrescriptionItem } from './entities/prescription-item.entity';
@@ -103,6 +104,7 @@ export interface Icd10Titles {
   titleEn: string;
   titleAz: string | null;
   titleRu: string | null;
+  chapterNo: number | null;
 }
 
 export interface DiagnosisResponse {
@@ -113,6 +115,8 @@ export interface DiagnosisResponse {
   icd10TitleEn: string | null;
   icd10TitleAz: string | null;
   icd10TitleRu: string | null;
+  // the ICD-10 chapter (I–XXII as 1–22): the organ model falls back to it
+  icd10ChapterNo: number | null;
   description: string;
   type: string;
   notes: string | null;
@@ -128,6 +132,7 @@ export const toDiagnosisResponse = (
   icd10TitleEn: icd?.titleEn ?? null,
   icd10TitleAz: icd?.titleAz ?? null,
   icd10TitleRu: icd?.titleRu ?? null,
+  icd10ChapterNo: icd?.chapterNo ?? null,
   description: row.description,
   type: row.type,
   notes: row.notes,
@@ -206,8 +211,45 @@ export const toPrescriptionResponse = (
 // prescriptions and lab orders (newest first, cancelled ones too)
 export interface EncounterDetailResponse extends EncounterResponse {
   vitals: VitalsResponse[];
+  // marks on the body map, in the order added
+  bodyFindings: BodyFindingResponse[];
   diagnoses: DiagnosisResponse[];
   prescriptions: PrescriptionResponse[];
   // newest first, cancelled ones too
   labOrders: LabOrderResponse[];
 }
+
+// A mark on the body map (3D phase). point = where on the 3D model; null
+// when it was marked on the 2D diagram.
+export interface BodyFindingResponse {
+  id: string;
+  region: string;
+  side: string;
+  surface: string;
+  findingType: string;
+  severity: string;
+  painScore: number | null;
+  note: string | null;
+  point: { x: number; y: number; z: number } | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export const toBodyFindingResponse = (
+  row: BodyFinding,
+): BodyFindingResponse => ({
+  id: row.id,
+  region: row.region,
+  side: row.side,
+  surface: row.surface,
+  findingType: row.findingType,
+  severity: row.severity,
+  painScore: row.painScore,
+  note: row.note,
+  point:
+    row.pointX === null || row.pointY === null || row.pointZ === null
+      ? null
+      : { x: Number(row.pointX), y: Number(row.pointY), z: Number(row.pointZ) },
+  createdAt: row.createdAt.toISOString(),
+  updatedAt: row.updatedAt.toISOString(),
+});

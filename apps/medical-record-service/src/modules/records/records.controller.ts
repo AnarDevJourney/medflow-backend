@@ -29,6 +29,13 @@ export class RecordsController {
     return this.records.labResults(patientId);
   }
 
+  // 3D phase: the body map over all visits, grouped by place
+  @Get('patients/:patientId/body-map')
+  @RequirePermission('records.read')
+  bodyMap(@Param('patientId', ParseUUIDPipe) patientId: string) {
+    return this.records.bodyMap(patientId);
+  }
+
   // Our addition: what the patient is taking now
   @Get('patients/:patientId/medications')
   @RequirePermission('records.read')

@@ -60,10 +60,11 @@ cleanup() {
 }
 
 echo "Setup"
+ADMIN_PASSWORD=$(sed -n 's/^SEED_ADMIN_PASSWORD=//p' .env 2>/dev/null | tr -d '[:space:]'); ADMIN_PASSWORD=${ADMIN_PASSWORD:-Admin12345}
 redis_flush_rl
 cleanup
 check "admin login" 200 "$(code -c $D/admin -X POST $API/auth/login \
-  -H 'content-type: application/json' -d '{"email":"admin@medflow.az","password":"Admin12345"}')"
+  -H 'content-type: application/json' -d "{\"email\":\"admin@medflow.az\",\"password\":\"$ADMIN_PASSWORD\"}")"
 SECRET=$(grep '^JWT_ACCESS_SECRET=' .env | cut -d= -f2)
 tok() { node scripts/lib/sign-token.mjs "$SECRET" "${2:-$(uuid)}" $1 600; } # tok <ROLE> [userId]
 DOC_ID=$(uuid); DOC=$(tok DOCTOR $DOC_ID); DOC2=$(tok DOCTOR)

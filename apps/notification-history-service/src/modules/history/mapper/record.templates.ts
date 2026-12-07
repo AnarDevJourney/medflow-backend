@@ -146,6 +146,21 @@ export const recordTemplates: HistoryTemplates<RecordEventType> = {
       'labOrder.cancelled',
     ),
 
+  // Only that the body map changed — never where or what
+  'body_finding.recorded': (event) =>
+    refEntry(
+      event,
+      'marked a finding on the body map in the visit of',
+      'bodyFinding.recorded',
+    ),
+
+  'body_finding.removed': (event) =>
+    refEntry(
+      event,
+      'removed a finding from the body map in the visit of',
+      'bodyFinding.removed',
+    ),
+
   'diagnosis.removed': (event) =>
     refEntry(
       event,
