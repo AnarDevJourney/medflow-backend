@@ -102,7 +102,9 @@ export class SidebarSettingsService {
 }
 
 // Group ids unique, and a page in at most one group
-function assertValidGroups(groups: { id: string; items: string[] }[]): void {
+export function assertValidGroups(
+  groups: { id: string; items: string[] }[],
+): void {
   const errors: string[] = [];
   const ids = new Set<string>();
   const pages = new Set<string>();

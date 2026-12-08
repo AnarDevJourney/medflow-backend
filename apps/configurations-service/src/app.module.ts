@@ -13,6 +13,7 @@ import { DatabaseModule } from '@medflow/database';
 import { KafkaModule, OutboxModule } from '@medflow/kafka';
 import { envValidationSchema } from './config/env.validation';
 import { DashboardSettingsModule } from './modules/dashboard-settings/dashboard-settings.module';
+import { ProfileModule } from './modules/profile/profile.module';
 import { PermissionsModule } from './modules/permissions/permissions.module';
 import { SidebarSettingsModule } from './modules/sidebar-settings/sidebar-settings.module';
 import { ThemeSettingsModule } from './modules/theme-settings/theme-settings.module';
@@ -41,6 +42,7 @@ import { ThemeSettingsModule } from './modules/theme-settings/theme-settings.mod
     }),
     ThemeSettingsModule,
     DashboardSettingsModule,
+    ProfileModule,
   ],
 })
 export class AppModule {}

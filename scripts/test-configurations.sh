@@ -168,6 +168,54 @@ check "  back to defaults, row gone" 'null|null|0' "$(as_admin $TH >/dev/null; j
 check "other user's theme separate" '200|null' "$(thpatch '{"palette":"warm"}' >/dev/null; code -b "access_token=$(node scripts/lib/sign-token.mjs "$SECRET" $(cat /proc/sys/kernel/random/uuid) DOCTOR 60)" $TH)|$(j .palette)"
 q "delete from theme_settings where user_id='$ADMIN'" >/dev/null
 
+echo "Portable profile (export → import)"
+PR=http://localhost:3000/api/v1/configurations/profile
+UA=$(cat /proc/sys/kernel/random/uuid); UB=$(cat /proc/sys/kernel/random/uuid)
+TA="access_token=$(node scripts/lib/sign-token.mjs "$SECRET" $UA DOCTOR 60)"
+TB="access_token=$(node scripts/lib/sign-token.mjs "$SECRET" $UB RECEPTIONIST 60)"
+as_a() { code -b "$TA" "$@"; }
+as_b() { code -b "$TB" "$@"; }
+imp_b() { as_b -X POST $PR/import -H 'content-type: application/json' -d "$1"; }
+check "no cookie → 401" 401 "$(code $PR/export)"
+check "export without rows → defaults" '200|"medflow-profile"|1|null|"left"|null|[]' \
+  "$(as_a $PR/export)|$(j .format)|$(j .version)|$(j .sections.theme.mode)|$(j .sections.sidebar.position)|$(j .sections.dashboard.widgets)|$(j .sections.tables)"
+# user A sets things up through the normal endpoints
+as_a -X PATCH http://localhost:3000/api/v1/configurations/theme -H 'content-type: application/json' -d '{"mode":"dark","primaryColor":"#2563EB"}' >/dev/null
+as_a -X PATCH $G -H 'content-type: application/json' -d '{"position":"right","favorites":["patients"],"groups":[{"id":"g-a","name":"Mine","collapsed":false,"items":["patients"]}]}' >/dev/null
+as_a -X POST $G/visits -H 'content-type: application/json' -d '{"pageKey":"patients"}' >/dev/null
+as_a -X PATCH http://localhost:3000/api/v1/configurations/dashboard -H 'content-type: application/json' -d '{"period":"90d","widgets":[{"id":"appointments.today","size":"m","hidden":false}]}' >/dev/null
+as_a -X PATCH http://localhost:3000/api/v1/configurations/tables/patients -H 'content-type: application/json' -d '{"density":"comfortable","view":"striped","columns":[{"key":"name","visible":true,"width":200,"pinned":"left"}]}' >/dev/null
+as_a -X PATCH http://localhost:3000/api/v1/configurations/tables/invoices -H 'content-type: application/json' -d '{"pageSizeOptions":[10,50]}' >/dev/null
+check "export A → 200" 200 "$(as_a $PR/export)"
+check "  everything in the file" '"dark"|"#2563eb"|"right"|["patients"]|"90d"|["invoices","patients"]' \
+  "$(j .sections.theme.mode)|$(j .sections.theme.primaryColor)|$(j .sections.sidebar.position)|$(j .sections.sidebar.favorites)|$(j .sections.dashboard.period)|$(j '[.sections.tables[].tableKey]')"
+check "  no ids, visits or timestamps" 'false|false|false|false' \
+  "$(j '.sections.sidebar|has("pageVisits")')|$(j '.sections.theme|has("updatedAt")')|$(j '.sections.tables[0]|has("updatedAt")')|$(grep -c "$UA" $D/body | sed 's/^0$/false/')"
+FILE=$(jq -c '.data|del(.exportedAt)' $D/body)
+# B already has a table A doesn't have, and its own page visits
+as_b -X PATCH http://localhost:3000/api/v1/configurations/tables/staff -H 'content-type: application/json' -d '{"density":"compact"}' >/dev/null
+as_b -X POST $G/visits -H 'content-type: application/json' -d '{"pageKey":"invoices"}' >/dev/null
+check "import on B → 200" '200|["theme","sidebar","dashboard","tables"]' "$(imp_b "$FILE")|$(j .applied)"
+check "  B theme = A theme" '"dark"|"#2563eb"' "$(as_b http://localhost:3000/api/v1/configurations/theme >/dev/null; j .mode)|$(j .primaryColor)"
+check "  B sidebar = A sidebar, B visits kept" '"right"|"Mine"|["invoices"]' "$(as_b $G >/dev/null; j .position)|$(j '.groups[0].name')|$(j '.pageVisits|keys')"
+check "  B dashboard = A dashboard" '"90d"|"appointments.today"' "$(as_b http://localhost:3000/api/v1/configurations/dashboard >/dev/null; j .period)|$(j '.widgets[0].id')"
+check "  B tables = A tables (staff reset)" 'invoices,patients' "$(q "select string_agg(table_key, ',' order by table_key) from tablesync_settings where user_id='$UB'")"
+check "  table settings copied" '"striped"|200' "$(as_b http://localhost:3000/api/v1/configurations/tables/patients >/dev/null; j .view)|$(j '.columns[0].width')"
+check "only one section → only it changes" '200|["theme"]|"right"' \
+  "$(imp_b '{"format":"medflow-profile","version":1,"sections":{"theme":{"mode":"light"}}}')|$(j .applied)|$(as_b $G >/dev/null; j .position)"
+check "  missing theme fields → default" '"light"|null' "$(as_b http://localhost:3000/api/v1/configurations/theme >/dev/null; j .mode)|$(j .primaryColor)"
+check "wrong format → 400" 400 "$(imp_b '{"format":"other","version":1,"sections":{}}')"
+check "wrong version → 400" 400 "$(imp_b '{"format":"medflow-profile","version":2,"sections":{}}')"
+check "no sections → 400" 400 "$(imp_b '{"format":"medflow-profile","version":1}')"
+check "unknown field → 400" 400 "$(imp_b '{"format":"medflow-profile","version":1,"sections":{"fonts":{}}}')"
+check "bad color → 400" 400 "$(imp_b '{"format":"medflow-profile","version":1,"sections":{"theme":{"primaryColor":"red"}}}')"
+check "duplicate table → 400" 400 "$(imp_b '{"format":"medflow-profile","version":1,"sections":{"tables":[{"tableKey":"a"},{"tableKey":"a"}]}}')"
+check "duplicate widget → 400" 400 "$(imp_b '{"format":"medflow-profile","version":1,"sections":{"dashboard":{"widgets":[{"id":"a.b","size":"m","hidden":false},{"id":"a.b","size":"s","hidden":true}]}}}')"
+check "page in two groups → 400" 400 "$(imp_b '{"format":"medflow-profile","version":1,"sections":{"sidebar":{"groups":[{"id":"x","name":null,"collapsed":false,"items":["patients"]},{"id":"y","name":null,"collapsed":false,"items":["patients"]}]}}}')"
+check "bad column width → 400" 400 "$(imp_b '{"format":"medflow-profile","version":1,"sections":{"theme":{"mode":"dark"},"tables":[{"tableKey":"t","columns":[{"key":"a","visible":true,"width":5,"pinned":null}]}]}}')"
+check "  rejected file changed nothing" '"light"|2' "$(as_b http://localhost:3000/api/v1/configurations/theme >/dev/null; j .mode)|$(q "select count(*) from tablesync_settings where user_id='$UB'")"
+for t in theme_settings sidebar_settings dashboard_settings tablesync_settings; do q "delete from $t where user_id in ('$UA','$UB')" >/dev/null; done
+
 rm -rf $D
 echo
 echo "Passed: $PASS, failed: $FAIL"
