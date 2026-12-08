@@ -6,6 +6,7 @@ import { appointmentNotifications } from './appointment.notifications';
 import { StaffClient } from '../../../clients/staff.client';
 import { authNotifications } from './auth.notifications';
 import { billingNotifications } from './billing.notifications';
+import { exportNotifications } from './export.notifications';
 import {
   NotificationContext,
   NotificationDraft,
@@ -25,6 +26,7 @@ const TEMPLATES: NotificationTemplates = {
   ...appointmentNotifications,
   ...recordNotifications,
   ...billingNotifications,
+  ...exportNotifications,
 };
 
 // (eventType, envelope) → notification rows, one per recipient (DOC 6.7)

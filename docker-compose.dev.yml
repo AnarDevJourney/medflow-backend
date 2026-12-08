@@ -113,6 +113,7 @@ services:
     environment:
       FRONTEND_URL: ${FRONTEND_URL:-http://localhost:5173}
       MINIO_BUCKET: ${MINIO_BUCKET:-medflow-files}
+      EXPORT_BUCKET: ${EXPORT_BUCKET:-medflow-exports}
     volumes:
       - ./docker/nginx/storage.conf.template:/etc/nginx/templates/default.conf.template:ro
     ports:

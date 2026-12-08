@@ -5,6 +5,7 @@ import {
   EntityManager,
   QueryFailedError,
   Repository,
+  SelectQueryBuilder,
 } from 'typeorm';
 import {
   AppException,
@@ -105,6 +106,19 @@ export class AppointmentsService {
     query: ListAppointmentsQueryDto,
     viewer: CurrentUserData,
   ): Promise<Paginated<AppointmentResponse>> {
+    const [items, total] = await this.listQuery(query, viewer)
+      .skip(skipOf(query))
+      .take(query.limit)
+      .getManyAndCount();
+    return paginated(items.map(toAppointmentResponse), total, query);
+  }
+
+  // The list's query without paging (filters, a doctor's own day, sort).
+  // The table export (AppointmentsExportSource) streams this same query.
+  listQuery(
+    query: ListAppointmentsQueryDto,
+    viewer: CurrentUserData,
+  ): SelectQueryBuilder<Appointment> {
     const qb = this.appointments.createQueryBuilder('a');
 
     // A doctor's list is their own day by default (DOC 8.5); they may look
@@ -154,12 +168,7 @@ export class AppointmentsService {
       );
     }
     qb.addOrderBy('a.id', 'ASC'); // stable pages when sort values tie
-
-    const [items, total] = await qb
-      .skip(skipOf(query))
-      .take(query.limit)
-      .getManyAndCount();
-    return paginated(items.map(toAppointmentResponse), total, query);
+    return qb;
   }
 
   async findOne(id: string): Promise<AppointmentResponse> {

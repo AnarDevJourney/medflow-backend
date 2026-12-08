@@ -31,3 +31,8 @@ export * from './pipes/validation.pipe';
 export * from './redis/redis.constants';
 export * from './redis/redis.module';
 export * from './stats/stats-range';
+export * from './export/export-contract';
+export * from './export/export-request.dto';
+export * from './export/export-source';
+export * from './export/export-stream';
+export * from './export/internal-export.controller';

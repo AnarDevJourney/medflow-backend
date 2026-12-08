@@ -1,6 +1,11 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DataSource, QueryFailedError, Repository } from 'typeorm';
+import {
+  DataSource,
+  QueryFailedError,
+  Repository,
+  SelectQueryBuilder,
+} from 'typeorm';
 import {
   AppException,
   CurrentUserData,
@@ -103,6 +108,16 @@ export class PatientsService {
 
   // Search-first list (DOC 6.1): fuzzy name, exact MRN / FIN / phone
   async list(query: ListPatientsQueryDto): Promise<Paginated<PatientResponse>> {
+    const [items, total] = await this.listQuery(query)
+      .skip(skipOf(query))
+      .take(query.limit)
+      .getManyAndCount();
+    return paginated(items.map(toPatientResponse), total, query);
+  }
+
+  // The list's query without paging: filters, search, sort. The export of
+  // the table (PatientsExportSource) streams this same query.
+  listQuery(query: ListPatientsQueryDto): SelectQueryBuilder<Patient> {
     const qb = this.patients.createQueryBuilder('patient');
     if (query.isActive !== undefined) {
       qb.andWhere('patient.isActive = :isActive', { isActive: query.isActive });
@@ -177,12 +192,7 @@ export class PatientsService {
       }
     }
     qb.addOrderBy('patient.id', 'ASC'); // stable pages when sort values tie
-
-    const [items, total] = await qb
-      .skip(skipOf(query))
-      .take(query.limit)
-      .getManyAndCount();
-    return paginated(items.map(toPatientResponse), total, query);
+    return qb;
   }
 
   async findOne(

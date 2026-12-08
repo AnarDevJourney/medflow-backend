@@ -26,5 +26,6 @@ import { PaymentsService } from './payments.service';
     InvoiceFactoryService,
     RecordEventsConsumer,
   ],
+  exports: [InvoicesService],
 })
 export class InvoicesModule {}

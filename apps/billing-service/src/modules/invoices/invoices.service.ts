@@ -1,5 +1,5 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
-import { DataSource, EntityManager } from 'typeorm';
+import { DataSource, EntityManager, SelectQueryBuilder } from 'typeorm';
 import {
   AppException,
   ErrorCode,
@@ -69,6 +69,20 @@ export class InvoicesService {
   ) {}
 
   async list(query: InvoiceQueryDto): Promise<Paginated<InvoiceResponse>> {
+    const [rows, total] = await this.listQuery(query)
+      .skip(skipOf(query))
+      .take(query.limit)
+      .getManyAndCount();
+    return paginated(
+      await toInvoiceResponses(this.dataSource.manager, rows),
+      total,
+      query,
+    );
+  }
+
+  // The list's query without paging (status tab, search, dates, sort).
+  // The table export (InvoicesExportSource) streams this same query.
+  listQuery(query: InvoiceQueryDto): SelectQueryBuilder<Invoice> {
     const qb = this.dataSource.manager.createQueryBuilder(Invoice, 'i');
     const today = clinicToday();
     switch (query.status) {
@@ -107,16 +121,9 @@ export class InvoicesService {
       total: 'i.total',
       dueDate: 'i.dueDate',
     }[field];
-    qb.orderBy(column, order === 'asc' ? 'ASC' : 'DESC', 'NULLS LAST')
-      .addOrderBy('i.invoiceNumber', 'DESC')
-      .skip(skipOf(query))
-      .take(query.limit);
-    const [rows, total] = await qb.getManyAndCount();
-    return paginated(
-      await toInvoiceResponses(this.dataSource.manager, rows),
-      total,
-      query,
-    );
+    return qb
+      .orderBy(column, order === 'asc' ? 'ASC' : 'DESC', 'NULLS LAST')
+      .addOrderBy('i.invoiceNumber', 'DESC');
   }
 
   // For the status tabs

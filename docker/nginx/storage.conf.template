@@ -3,8 +3,9 @@
 # them to MinIO unchanged (same Host header → the signature stays valid).
 #   POST /<bucket>          presigned POST upload (multipart form)
 #   GET  /<bucket>/<key>    presigned GET (download / preview)
+#   GET  /<exports>/<key>   presigned GET of an export file (export-service)
 # Nothing else: no listing, no PUT/DELETE, no console, no unsigned reads.
-# ${FRONTEND_URL} and ${MINIO_BUCKET} are filled in by the nginx image's
+# ${FRONTEND_URL}, ${MINIO_BUCKET} and ${EXPORT_BUCKET} are filled in by the nginx image's
 # envsubst at start (/etc/nginx/templates).
 
 # CORS: only our frontend. MinIO (community edition) has no per-bucket CORS,
@@ -85,6 +86,18 @@ server {
 
     # Download / preview: presigned GET only (HEAD comes with GET)
     location /${MINIO_BUCKET}/ {
+        limit_except GET {
+            deny all;
+        }
+        if ($args !~ "X-Amz-Signature=") {
+            return 403;
+        }
+        proxy_pass http://minio:9000;
+    }
+
+    # Export files (export-service): presigned GET only, never uploads —
+    # export-service writes to MinIO directly
+    location /${EXPORT_BUCKET}/ {
         limit_except GET {
             deny all;
         }

@@ -5,6 +5,7 @@ import {
   EntityManager,
   QueryFailedError,
   Repository,
+  SelectQueryBuilder,
 } from 'typeorm';
 import { AppException, ErrorCode, likePattern } from '@medflow/common';
 import type { CurrentUserData } from '@medflow/common';
@@ -44,6 +45,13 @@ export class CatalogService {
 
   // Consultations, then lab tests, then the rest; by code
   async list(query: CatalogQueryDto): Promise<ServiceResponse[]> {
+    const rows = await this.listQuery(query).getMany();
+    return rows.map(toServiceResponse);
+  }
+
+  // Consultations → lab tests → other, then by code. The price list
+  // export (PricesExportSource) streams this same query.
+  listQuery(query: CatalogQueryDto): SelectQueryBuilder<ServiceCatalogItem> {
     const qb = this.repo.createQueryBuilder('s');
     if (query.search) {
       qb.andWhere(
@@ -55,13 +63,12 @@ export class CatalogService {
       qb.andWhere('s.category = :category', { category: query.category });
     if (query.status === 'active') qb.andWhere('s.is_active');
     if (query.status === 'inactive') qb.andWhere('NOT s.is_active');
-    const rows = await qb.getMany();
-    return rows
-      .sort(
-        (a, b) =>
-          ORDER[a.category] - ORDER[b.category] || a.code.localeCompare(b.code),
-      )
-      .map(toServiceResponse);
+    const rank = Object.entries(ORDER)
+      .map(([category, n]) => `WHEN '${category}' THEN ${n}`)
+      .join(' ');
+    return qb
+      .orderBy(`CASE s.category ${rank} END`, 'ASC')
+      .addOrderBy('s.code COLLATE "C"', 'ASC');
   }
 
   async create(

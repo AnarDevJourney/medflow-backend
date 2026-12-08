@@ -9,6 +9,7 @@ export const Topics = {
   BILLING: 'billing.events',
   FILE: 'file.events',
   CONFIGURATIONS: 'configurations.events',
+  EXPORT: 'export.events',
   DEAD_LETTER: 'dead-letter.events',
 } as const;
 

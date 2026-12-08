@@ -23,6 +23,7 @@ export const PERMISSION_GROUPS = [
   'billing',
   'files',
   'history',
+  'exports',
 ] as const;
 
 export type PermissionGroup = (typeof PERMISSION_GROUPS)[number];
@@ -155,6 +156,10 @@ export const PERMISSIONS = {
   'history.user_read': { group: 'history', defaultRoles: [ADMIN] },
   'emails.read': { group: 'history', defaultRoles: [ADMIN] },
   'history.stats': { group: 'history', defaultRoles: [ADMIN] },
+
+  // export-service — download tables as XLSX / CSV (each table also
+  // needs its own read permission)
+  'data.export': { group: 'exports', defaultRoles: [ADMIN, ACCOUNTANT] },
 } as const satisfies Record<string, PermissionDefinition>;
 
 export type Permission = keyof typeof PERMISSIONS;

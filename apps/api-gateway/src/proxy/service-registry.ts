@@ -59,6 +59,11 @@ export const SERVICES: readonly ServiceRoute[] = [
     urlEnv: 'CONFIGURATIONS_SERVICE_URL',
     prefixes: ['/configurations'],
   },
+  {
+    name: 'export-service',
+    urlEnv: 'EXPORT_SERVICE_URL',
+    prefixes: ['/exports'],
+  },
 ];
 
 // Socket.io lives in notification-history-service; the gateway proxies the upgrade

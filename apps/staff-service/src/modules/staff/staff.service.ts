@@ -99,6 +99,20 @@ export class StaffService {
     query: ListStaffQueryDto,
     viewer: CurrentUserData,
   ): Promise<Paginated<StaffResponse>> {
+    const [items, total] = await this.listQuery(query, viewer)
+      .skip(skipOf(query))
+      .take(query.limit)
+      .getManyAndCount();
+    return paginated(items.map(toStaffResponse), total, query);
+  }
+
+  // The list's query without paging (only active staff unless the viewer
+  // manages accounts, filters, sort). The table export (StaffExportSource)
+  // streams this same query.
+  listQuery(
+    query: ListStaffQueryDto,
+    viewer: CurrentUserData,
+  ): SelectQueryBuilder<StaffMember> {
     const qb = this.baseQuery();
     if (viewer.permissions.includes('users.read')) {
       if (query.status) {
@@ -132,12 +146,7 @@ export class StaffService {
       }
     }
     qb.addOrderBy('staff.id', 'ASC'); // stable pages when sort values tie
-
-    const [items, total] = await qb
-      .skip(skipOf(query))
-      .take(query.limit)
-      .getManyAndCount();
-    return paginated(items.map(toStaffResponse), total, query);
+    return qb;
   }
 
   // Booking pickers: doctors who can work (not deactivated), by name

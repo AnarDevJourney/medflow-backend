@@ -6,6 +6,7 @@ import { DatabaseModule } from '@medflow/database';
 import { KafkaConsumerModule, KafkaModule, OutboxModule } from '@medflow/kafka';
 import { envValidationSchema } from './config/env.validation';
 import { CatalogModule } from './modules/catalog/catalog.module';
+import { ExportsModule } from './modules/exports/exports.module';
 import { InvoicesModule } from './modules/invoices/invoices.module';
 import { StatsModule } from './modules/stats/stats.module';
 
@@ -23,6 +24,7 @@ import { StatsModule } from './modules/stats/stats.module';
     CatalogModule,
     InvoicesModule,
     StatsModule,
+    ExportsModule,
   ],
 })
 export class AppModule {}

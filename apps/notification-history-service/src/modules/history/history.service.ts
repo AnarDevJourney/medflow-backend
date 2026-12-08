@@ -24,19 +24,27 @@ export class HistoryService {
   ) {}
 
   list(query: ListHistoryQueryDto): Promise<Paginated<HistoryResponse>> {
-    return this.page(query, (qb) => {
-      if (query.eventType) {
-        qb.andWhere('h.eventType = :eventType', { eventType: query.eventType });
-      }
-      if (query.actorId) {
-        qb.andWhere('h.actorId = :actorId', { actorId: query.actorId });
-      }
-      if (query.entityType) {
-        qb.andWhere('h.entityType = :entityType', {
-          entityType: query.entityType,
-        });
-      }
-    });
+    return this.page(query, (qb) => this.filterList(qb, query));
+  }
+
+  // The full history list without paging — what the table export
+  // (HistoryExportSource) streams
+  listQuery(query: ListHistoryQueryDto): HistoryQuery {
+    return this.query(query, (qb) => this.filterList(qb, query));
+  }
+
+  private filterList(qb: HistoryQuery, query: ListHistoryQueryDto) {
+    if (query.eventType) {
+      qb.andWhere('h.eventType = :eventType', { eventType: query.eventType });
+    }
+    if (query.actorId) {
+      qb.andWhere('h.actorId = :actorId', { actorId: query.actorId });
+    }
+    if (query.entityType) {
+      qb.andWhere('h.entityType = :entityType', {
+        entityType: query.entityType,
+      });
+    }
   }
 
   // One appointment / invoice / lab order / user
@@ -90,6 +98,18 @@ export class HistoryService {
     query: HistoryRangeQueryDto,
     filter: (qb: HistoryQuery) => void,
   ): Promise<Paginated<HistoryResponse>> {
+    const [rows, total] = await this.query(query, filter)
+      .skip(skipOf(query))
+      .take(query.limit)
+      .getManyAndCount();
+    return paginated(rows.map(toHistoryResponse), total, query);
+  }
+
+  // Filters + date range + sort, no paging
+  private query(
+    query: HistoryRangeQueryDto,
+    filter: (qb: HistoryQuery) => void,
+  ): HistoryQuery {
     const qb = this.history.createQueryBuilder('h');
     filter(qb);
     if (query.from) qb.andWhere('h.occurredAt >= :from', { from: query.from });
@@ -102,11 +122,6 @@ export class HistoryService {
       qb.addOrderBy(`h.${field}`, direction);
     }
     qb.addOrderBy('h.id', 'ASC'); // stable pages when timestamps tie
-
-    const [rows, total] = await qb
-      .skip(skipOf(query))
-      .take(query.limit)
-      .getManyAndCount();
-    return paginated(rows.map(toHistoryResponse), total, query);
+    return qb;
   }
 }

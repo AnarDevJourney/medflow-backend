@@ -1,7 +1,12 @@
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
+import {
+  exportSourceProviders,
+  InternalExportController,
+} from '@medflow/common';
 import { AppointmentStatsService } from './appointment-stats.service';
 import { AppointmentsController } from './appointments.controller';
+import { AppointmentsExportSource } from './appointments.export';
 import { AppointmentsService } from './appointments.service';
 import { AvailabilityService } from './availability.service';
 import { CalendarService } from './calendar.service';
@@ -20,6 +25,7 @@ import { PatientSyncService } from './patient-sync.service';
     AppointmentsController,
     InternalAppointmentsController,
     InternalJobsController,
+    InternalExportController,
   ],
   providers: [
     AppointmentsService,
@@ -31,6 +37,7 @@ import { PatientSyncService } from './patient-sync.service';
     EncounterSyncService,
     StaffClient,
     PatientClient,
+    ...exportSourceProviders(AppointmentsExportSource),
   ],
   exports: [PatientSyncService, EncounterSyncService],
 })

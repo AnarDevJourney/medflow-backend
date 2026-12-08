@@ -68,6 +68,7 @@ services:
       FILE_SERVICE_URL: http://file-service:3007
       NOTIFICATION_SERVICE_URL: http://notification-history-service:3008
       CONFIGURATIONS_SERVICE_URL: http://configurations-service:3009
+      EXPORT_SERVICE_URL: http://export-service:3010
     ports:
       - '3000:3000'
     depends_on:
@@ -81,6 +82,7 @@ services:
       file-service: { condition: service_healthy }
       notification-history-service: { condition: service_healthy }
       configurations-service: { condition: service_healthy }
+      export-service: { condition: service_healthy }
 
   auth-service:
     <<: *service
@@ -261,3 +263,40 @@ services:
       postgres: { condition: service_healthy }
       redis: { condition: service_healthy } # permission cache + outbox poller (BullMQ)
       kafka-init: { condition: service_completed_successfully } # configurations.events exists
+
+  export-service:
+    <<: *service
+    build:
+      <<: *app-build
+      args: { APP: export-service }
+    image: medflow/export-service
+    environment:
+      <<: *common-env
+      PORT: 3010
+      DATABASE_URL: postgres://${POSTGRES_USER:-medflow}:${POSTGRES_PASSWORD:-secret}@postgres:5432/export_db
+      # The services that own the exported tables (internal export API)
+      PATIENT_SERVICE_URL: http://patient-service:3003
+      APPOINTMENT_SERVICE_URL: http://appointment-service:3004
+      BILLING_SERVICE_URL: http://billing-service:3006
+      STAFF_SERVICE_URL: http://staff-service:3002
+      NOTIFICATION_SERVICE_URL: http://notification-history-service:3008
+      MINIO_ENDPOINT: minio
+      MINIO_PORT: 9000
+      # TODO(prod): a MinIO user limited to the bucket instead of root
+      MINIO_ACCESS_KEY: ${MINIO_ROOT_USER:-minioadmin}
+      MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      EXPORT_BUCKET: ${EXPORT_BUCKET:-medflow-exports}
+      # What the browser calls (storage proxy); download links are signed for it
+      MINIO_PUBLIC_URL: ${STORAGE_PUBLIC_URL:-http://localhost:8090}
+      EXPORT_SYNC_MAX_ROWS: ${EXPORT_SYNC_MAX_ROWS:-5000} # up to this many rows: straight download
+      EXPORT_MAX_ROWS: ${EXPORT_MAX_ROWS:-100000} # hard limit of one export
+      EXPORT_FILE_TTL_HOURS: 24
+      EXPORT_WORKER_CONCURRENCY: 2
+      EXPORT_MAX_ACTIVE_PER_USER: 3
+      EXPORT_DOWNLOAD_URL_TTL_SECONDS: 60
+      EXPORT_PART_SIZE_MB: 8
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy } # export queue + outbox poller (BullMQ)
+      minio: { condition: service_healthy } # bucket checked on startup
+      kafka-init: { condition: service_completed_successfully } # publishes export.events
